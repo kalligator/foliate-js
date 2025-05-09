@@ -352,6 +352,17 @@ export class FixedLayout extends HTMLElement {
             .filter(frame => frame?.iframe && !frame.blank)
             .map(frame => ({ doc: frame.iframe.contentDocument, index: frame.index }))
     }
+    getRenderDetails() {
+        return {
+            leftWidth: this.#left?.element.clientWidth,
+            rightWidth: this.#right?.element.clientWidth,
+            centerWidth: this.#center?.element.clientWidth,
+            height: this.#left?.element.clientHeight
+                    || this.#right?.element.clientHeight
+                    || this.#center?.element.clientHeight,
+            side: this.#side
+        }
+    }
     destroy() {
         this.#observer.unobserve(this)
     }
