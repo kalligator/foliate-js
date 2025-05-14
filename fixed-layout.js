@@ -396,6 +396,12 @@ export class FixedLayout extends HTMLElement {
         const { index, side } = this.getSpreadOf(section)
         await this.goToSpread(index, side, resolved.reason)
     }
+    get atStart() {
+        return this.#index === 0
+    }
+    get atEnd() {
+        return this.#index === this.#spreads.length - 1
+    }
     async next() {
         const s = await (this.rtl ? this.#goLeft() : this.#goRight())
         if (!s) return await this.goToSpread(this.#index + 1, this.rtl ? 'right' : 'left', 'page')
