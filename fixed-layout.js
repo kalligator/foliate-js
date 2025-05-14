@@ -397,18 +397,23 @@ export class FixedLayout extends HTMLElement {
         await this.goToSpread(index, side, resolved.reason)
     }
     get atStart() {
-        return this.#index === 0
+        return this.#index === this.#shownIndex && this.#shownIndex === 0
+            && (!this.#portrait || this.index === 0)
     }
     get atEnd() {
-        return this.#index === this.#spreads.length - 1
+        return this.#index === this.#shownIndex && this.#shownIndex >= 0
+            && this.#shownIndex === this.#spreads.length - 1
+            && (!this.#portrait || this.index === this.book.sections.length - 1)
     }
     async next() {
         const s = await (this.rtl ? this.#goLeft() : this.#goRight())
-        if (!s) return await this.goToSpread(this.#index + 1, this.rtl ? 'right' : 'left', 'page')
+        if (!s && this.atEnd) this.dispatchEvent(new CustomEvent("reached-end"))
+        else if (!s) return await this.goToSpread(this.#index + 1, this.rtl ? 'right' : 'left', 'page')
     }
     async prev() {
         const s = await (this.rtl ? this.#goRight() : this.#goLeft())
-        if (!s) return await this.goToSpread(this.#index - 1, this.rtl ? 'left' : 'right', 'page')
+        if (!s && this.atStart) this.dispatchEvent(new CustomEvent("reached-start"))
+        else if (!s) return await this.goToSpread(this.#index - 1, this.rtl ? 'left' : 'right', 'page')
     }
     nextSection() {
         const index = this.index + 1
