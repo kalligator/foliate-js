@@ -407,12 +407,12 @@ export class FixedLayout extends HTMLElement {
     }
     async next() {
         const s = await (this.rtl ? this.#goLeft() : this.#goRight())
-        if (!s && this.atEnd) this.dispatchEvent(new CustomEvent("reached-end"))
+        if (!s && this.atEnd) this.dispatchEvent(new Event("reached-end"))
         else if (!s) return await this.goToSpread(this.#index + 1, this.rtl ? 'right' : 'left', 'page')
     }
     async prev() {
         const s = await (this.rtl ? this.#goRight() : this.#goLeft())
-        if (!s && this.atStart) this.dispatchEvent(new CustomEvent("reached-start"))
+        if (!s && this.atStart) this.dispatchEvent(new Event("reached-start"))
         else if (!s) return await this.goToSpread(this.#index - 1, this.rtl ? 'left' : 'right', 'page')
     }
     nextSection() {

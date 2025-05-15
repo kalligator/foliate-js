@@ -1105,13 +1105,13 @@ export class Paginator extends HTMLElement {
             if (this.start > 0) return this.#scrollTo(
                 Math.max(0, this.start - (distance ?? this.size)), null, true)
             if (this.#adjacentIndex(-1) == null) {
-                this.dispatchEvent(new CustomEvent('reached-start'))
+                this.dispatchEvent(new Event('reached-start'))
                 return
             }
             return true
         }
         if (this.atStart) {
-            this.dispatchEvent(new CustomEvent('reached-start'))
+            this.dispatchEvent(new Event('reached-start'))
             return
         }
         return this.#scrollPageBy(-1)
@@ -1122,13 +1122,13 @@ export class Paginator extends HTMLElement {
             if (this.viewSize - this.end > 2) return this.#scrollTo(
                 Math.min(this.viewSize, distance ? this.start + distance : this.end), null, true)
             if (this.#adjacentIndex(1) == null) {
-                this.dispatchEvent(new CustomEvent('reached-end'))
+                this.dispatchEvent(new Event('reached-end'))
                 return
             }
             return true
         }
         if (this.atEnd) {
-            this.dispatchEvent(new CustomEvent('reached-end'))
+            this.dispatchEvent(new Event('reached-end'))
             return
         }
         return this.#scrollPageBy(1)
