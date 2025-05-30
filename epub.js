@@ -1028,7 +1028,6 @@ export class EPUB {
         this.getSize = path => getSize(decodeArchivePath(path))
         this.#encryption = new Encryption(deobfuscators(sha1))
     }
-    get type() { return 'epub'; }
     async #loadXML(uri) {
         const str = await this.loadText(uri)
         if (!str) return null
