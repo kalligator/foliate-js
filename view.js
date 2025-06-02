@@ -91,7 +91,7 @@ export const makeBook = async (file, opts) => {
         const loader = await makeZipLoader(file)
         if (isCBZ(file)) {
             const { makeComicBook } = await import('./comic-book.js')
-            book = makeComicBook(loader, file, opts?.smartSpreads)
+            book = await makeComicBook(loader, file, opts?.smartSpreads)
             book.type = 'comic-book'
         }
         else if (isFBZ(file)) {
@@ -219,7 +219,6 @@ const languageInfo = lang => {
 }
 
 export class View extends HTMLElement {
-    static observedAttributes = ['smart']
     #root = this.attachShadow({ mode: 'closed' })
     #sectionProgress
     #tocProgress
@@ -230,7 +229,6 @@ export class View extends HTMLElement {
     #mediaOverlayGeneration = 0
     #cursorAutohider = new CursorAutohider(this, () =>
         this.hasAttribute('autohide-cursor'))
-    #smart = false
     isFixedLayout = false
     lastLocation
     history = new History()
@@ -242,14 +240,12 @@ export class View extends HTMLElement {
             this.renderer.goTo(resolved)
         })
     }
-    attributeChangedCallback(name, _, value) {
-        if (name === 'smart') this.#smart = value != null
-    }
-    async open(book, { CFI } = {}) {
+    async open(book, options = {}) {
+        const { CFI, fileToBook = makeBook } = options
         this.CFI = CFI ?? book?.CFI ?? await import('./epubcfi.js')
         if (typeof book === 'string'
         || typeof book.arrayBuffer === 'function'
-        || book.isDirectory) book = await makeBook(book, { CFI: this.CFI, smartSpreads: this.#smart })
+        || book.isDirectory) book = await fileToBook(book, { ...options, CFI: this.CFI })
         this.book = book
         this.language = languageInfo(book.metadata?.language)
 
@@ -281,7 +277,7 @@ export class View extends HTMLElement {
         this.renderer.addEventListener('reached-end', () => this.#onReachedEnd())
         this.renderer.addEventListener('create-overlayer', e =>
             e.detail.attach(this.#createOverlayer(e.detail)))
-        await this.renderer.open(book)
+        this.renderer.open(book)
         this.#root.append(this.renderer)
 
         if (book.sections.some(section => section.mediaOverlay)) {
