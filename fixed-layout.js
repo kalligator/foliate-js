@@ -30,7 +30,7 @@ const getViewport = (doc, viewport) => {
 }
 
 export class FixedLayout extends HTMLElement {
-    static observedAttributes = ['zoom', 'max-column-count']
+    static observedAttributes = ['zoom', 'max-column-count', 'spread', 'odd-pages']
     #root = this.attachShadow({ mode: 'closed' })
     #observer = new ResizeObserver(() => this.#render())
     #spreads
@@ -38,6 +38,7 @@ export class FixedLayout extends HTMLElement {
     #shownIndex = -1 // differs from `#index` while a spread is loading
     defaultViewport
     spread
+    #oddPages
     #portrait = false
     #left
     #right
@@ -60,6 +61,8 @@ export class FixedLayout extends HTMLElement {
             scrollbar-gutter: stable both-edges;
         }`)
 
+        this.#oddPages = this.getAttribute('odd-pages')
+
         this.#observer.observe(this)
     }
     attributeChangedCallback(name, _, value) {
@@ -71,6 +74,10 @@ export class FixedLayout extends HTMLElement {
                 break
             case 'max-column-count':
                 this.#render()
+                break
+            case 'spread':
+            case 'odd-pages':
+                if (this.book) this.respread().catch(console.error)
                 break
         }
     }
@@ -261,56 +268,88 @@ export class FixedLayout extends HTMLElement {
             return true
         }
     }
+    #determineOddPages() {
+        if (this.#oddPages !== 'recto' && this.#oddPages !== 'verso') {
+            this.#oddPages = 'recto'
+            const firstPageSpread = this.book.sections[0]?.pageSpread
+            if (this.rtl && firstPageSpread === 'right' || !this.rtl && firstPageSpread === 'left') {
+                this.#oddPages = 'verso'
+            }
+        }
+    }
+    #respread() {
+        if (this.spread === 'none')
+            this.#spreads = this.book.sections.map(section => ({ center: section }))
+        else {
+            const rtl = this.rtl
+            const ltr = !this.rtl
+            const oddPagesVerso = this.#oddPages === 'verso'
+
+            //Work out first page position based on settings and epub standard assumptions
+            let firstPageSpread = this.book.sections[0]?.pageSpread
+                    || (ltr && oddPagesVerso || rtl && !oddPagesVerso ? 'left' : 'right')
+
+            //Determine if the spread must be flipped (never flip based on just embedded pagination direction)
+            const flipSpreads = this.#oddPages === 'recto' && (ltr && firstPageSpread === 'left' || rtl && firstPageSpread === 'right')
+                    || this.#oddPages === 'verso' && (ltr && firstPageSpread === 'right' || rtl && firstPageSpread === 'left')
+
+            this.#spreads = this.book.sections.reduce((arr, section, i) => {
+                const last = arr[arr.length - 1]
+                const isFirstPage = !i
+
+                let { pageSpread } = section
+                if (!pageSpread && isFirstPage) pageSpread = firstPageSpread
+                if (flipSpreads) {
+                    if (pageSpread === 'left') pageSpread = 'right'
+                    else if (pageSpread === 'right') pageSpread = 'left'
+                }
+
+                const newSpread = () => {
+                    const spread = {}
+                    arr.push(spread)
+                    return spread
+                }
+
+                if (pageSpread === 'center') {
+                    const spread = newSpread()
+                    spread.center = section
+                }
+                else if (pageSpread === 'left') {
+                    const spread = !last || last.center || last.left || ltr ? newSpread() : last
+                    spread.left = section
+                }
+                else if (pageSpread === 'right') {
+                    const spread = !last || last.center || last.right || rtl ? newSpread() : last
+                    spread.right = section
+                }
+                else if (ltr) {
+                    if (!last || last.center || last.right) newSpread().left = section
+                    else last.right = section
+                }
+                else {
+                    if (!last || last.center || last.left) newSpread().right = section
+                    else last.left = section
+                }
+                return arr
+            }, [])
+        }
+    }
     open(book) {
         this.book = book
         const { rendition } = book
-        this.spread = rendition?.spread
+        this.spread = this.getAttribute('spread')
+        if (!this.spread || this.spread === 'auto') this.spread = rendition?.spread
         this.defaultViewport = rendition?.viewport
-
-        const rtl = book.dir === 'rtl'
-        const ltr = !rtl
-        this.rtl = rtl
-
-        if (rendition?.spread === 'none')
-            this.#spreads = book.sections.map(section => ({ center: section }))
-        else this.#spreads = book.sections.reduce((arr, section, i) => {
-            const last = arr[arr.length - 1]
-            const { pageSpread } = section
-            const newSpread = () => {
-                const spread = {}
-                arr.push(spread)
-                return spread
-            }
-            if (pageSpread === 'center') {
-                const spread = last.left || last.right ? newSpread() : last
-                spread.center = section
-            }
-            else if (pageSpread === 'left') {
-                const spread = last.center || last.left || ltr && i ? newSpread() : last
-                spread.left = section
-            }
-            else if (pageSpread === 'right') {
-                const spread = last.center || last.right || rtl && i ? newSpread() : last
-                spread.right = section
-            }
-            else if (ltr) {
-                if (last.center || last.right) newSpread().left = section
-                else if (last.left || !i) last.right = section
-                else last.left = section
-            }
-            else {
-                if (last.center || last.left) newSpread().right = section
-                else if (last.right || !i) last.left = section
-                else last.right = section
-            }
-            return arr
-        }, [{}])
+        this.rtl = book.dir === 'rtl'
+        this.#oddPages = this.getAttribute('odd-pages')
+        this.#determineOddPages()
+        this.#respread()
     }
     async respread() {
         if (!this.book) return
         const section = this.book.sections[this.index]
         const previous = { spreads: this.#spreads, shownIndex: this.#shownIndex,
-            spread: this.spread, viewport: this.defaultViewport }
+            spread: this.spread, viewport: this.defaultViewport, rtl: this.rtl, oddPages: this.#oddPages }
         this.open(this.book)
         if (!section) return
         const target = this.getSpreadOf(section)
@@ -323,6 +362,8 @@ export class FixedLayout extends HTMLElement {
         this.#index = this.#shownIndex = previous.shownIndex
         this.spread = previous.spread
         this.defaultViewport = previous.viewport
+        this.rtl = previous.rtl
+        this.#oddPages = previous.oddPages
     }
     get index() {
         return (this.#center ?? (this.#side === 'left' ? this.#left : this.#right))?.index ?? -1
