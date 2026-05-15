@@ -44,6 +44,7 @@ export class FixedLayout extends HTMLElement {
     #center
     #side
     #zoom
+    #gen = 0
     constructor() {
         super()
 
@@ -79,6 +80,8 @@ export class FixedLayout extends HTMLElement {
         const onZoom = srcOptionIsString ? null : srcOption?.onZoom
         const element = document.createElement('div')
         element.setAttribute('dir', 'ltr')
+        element.style.position = 'relative'
+        element.style.display = 'none'
         const iframe = document.createElement('iframe')
         element.append(iframe)
         Object.assign(iframe.style, {
@@ -92,23 +95,48 @@ export class FixedLayout extends HTMLElement {
         iframe.setAttribute('scrolling', 'no')
         iframe.setAttribute('part', 'filter')
         this.#root.append(element)
-        if (!src) return { index, blank: true, element, iframe }
+        if (!src) return { index, blank: true, element, iframe, ensureReady: async () => {} }
         return new Promise(resolve => {
             iframe.addEventListener('load', () => {
                 const doc = iframe.contentDocument
                 this.dispatchEvent(new CustomEvent('load', { detail: { doc, index } }))
                 const { width, height } = getViewport(doc, this.defaultViewport)
+                const observer = new ResizeObserver(() => requestAnimationFrame(() => {
+                    if (![this.#left, this.#right, this.#center]
+                        .some(f => f?.observer === observer)) return
+                    this.#render()
+                }))
+                const ensureReady = async frame => {
+                    // fonts deferred loading can change the position
+                    // of text without resizing the frame
+                    await doc.fonts?.ready
+                    if (![this.#left, this.#right, this.#center].includes(frame) ||
+                        frame._overlayerRequested) return false
+                    observer.observe(doc.body ?? doc.documentElement)
+                    this.dispatchEvent(new CustomEvent('create-overlayer', {
+                        detail: {
+                            doc, index,
+                            attach: overlayer => {
+                                frame.overlayer = overlayer
+                                element.append(overlayer.element)
+                            },
+                        },
+                    }))
+                    frame._overlayerRequested = true
+                    return true
+                }
                 resolve({
-                    index, element, iframe,
+                    index, element, iframe, overlayer: null,
                     width: parseFloat(width),
                     height: parseFloat(height),
-                    onZoom,
+                    onZoom, ensureReady,
+                    observer,
                 })
             }, { once: true })
             iframe.src = src
         })
     }
-    #render(side = this.#side) {
+    async #render(side = this.#side) {
         if (!side) return
         const left = this.#left ?? {}
         const right = this.#center ?? this.#right ?? {}
@@ -139,10 +167,9 @@ export class FixedLayout extends HTMLElement {
                             right.height ?? blankHeight)))
             ) || 1
 
-        const transform = frame => {
-            let { element, iframe, width, height, blank, onZoom } = frame
+        const transform = async frame => {
+            let { element, iframe, overlayer, width, height, blank, onZoom } = frame
             if (!iframe) return
-            if (onZoom) Promise.resolve(onZoom({ doc: frame.iframe.contentDocument, scale })).catch(console.error)
             const iframeScale = onZoom ? scale : 1
             Object.assign(iframe.style, {
                 width: `${width * iframeScale}px`,
@@ -162,46 +189,75 @@ export class FixedLayout extends HTMLElement {
             if (portrait && frame !== target) {
                 element.style.display = 'none'
             }
+            if (onZoom) await Promise.resolve(onZoom({ doc: frame.iframe.contentDocument, scale })).catch(console.error)
+            if (overlayer && frame.element.isConnected) this.#styleOverlayer(frame)
         }
         if (this.#center) {
-            transform(this.#center)
+            await transform(this.#center)
         } else {
-            transform(left)
-            transform(right)
+            await Promise.all([transform(left), transform(right)])
         }
     }
-    async #showSpread({ left, right, center, side }) {
-        this.#root.replaceChildren()
-        this.#left = null
-        this.#right = null
-        this.#center = null
-        if (center) {
-            this.#center = await this.#createFrame(center)
-            this.#side = 'center'
-            this.#render()
-        } else {
-            this.#left = await this.#createFrame(left)
-            this.#right = await this.#createFrame(right)
-            this.#side = this.#left.blank ? 'right'
-                : this.#right.blank ? 'left' : side
-            this.#render()
-        }
+    #styleOverlayer(frame) {
+        const { overlayer, iframe, element } = frame
+        if (!overlayer || !iframe) return
+        const el = overlayer.element
+        Object.assign(el.style, {
+            margin: '0',
+            width: iframe.style.width,
+            height: iframe.style.height,
+            transform: iframe.style.transform,
+            transformOrigin: iframe.style.transformOrigin,
+            display: iframe.style.display,
+        })
+        if (![element.style.display, el.style.display].includes('none')) overlayer.redraw()
     }
-    #goLeft() {
+    async #renderPages(...pages) {
+        await this.#render()
+        await Promise.all(
+            pages.filter(Boolean).map(async p => {
+                if (await p.ensureReady(p)) this.#styleOverlayer(p)
+            }))
+    }
+    async #showSpread({ left, right, center, side, gen, index }) {
+        const old = [this.#left, this.#right, this.#center]
+        const [l, r, c] = await Promise.all([
+            left && this.#createFrame(left), right && this.#createFrame(right),
+            center && this.#createFrame(center),
+        ])
+        if (gen !== this.#gen) {
+            for (const f of [l, r, c]) f?.element.remove()
+            return false
+        }
+        for (const f of old) {
+            f?.observer?.disconnect()
+            f?.element.remove()
+        }
+        this.#left = l ?? null
+        this.#right = r ?? null
+        this.#center = c ?? null
+        this.#side = c ? 'center' : l?.blank ? 'right' : r?.blank ? 'left' : side
+        this.#shownIndex = index
+        await this.#renderPages(l, r, c)
+        return gen === this.#gen
+    }
+    async #goLeft() {
         if (this.#center || this.#left?.blank) return
         if (this.#portrait && this.#left?.element?.style?.display === 'none') {
+            const gen = ++this.#gen
             this.#side = 'left'
-            this.#render()
-            this.#reportLocation('page')
+            await this.#renderPages(this.#left)
+            if (gen === this.#gen) this.#reportLocation('page')
             return true
         }
     }
-    #goRight() {
+    async #goRight() {
         if (this.#center || this.#right?.blank) return
         if (this.#portrait && this.#right?.element?.style?.display === 'none') {
+            const gen = ++this.#gen
             this.#side = 'right'
-            this.#render()
-            this.#reportLocation('page')
+            await this.#renderPages(this.#right)
+            if (gen === this.#gen) this.#reportLocation('page')
             return true
         }
     }
@@ -252,20 +308,24 @@ export class FixedLayout extends HTMLElement {
     }
     async respread() {
         if (!this.book) return
-        const section = this.#index !== -1 ? this.book.sections[this.index] : null
+        const section = this.book.sections[this.index]
+        const previous = { spreads: this.#spreads, shownIndex: this.#shownIndex,
+            spread: this.spread, viewport: this.defaultViewport }
         this.open(this.book)
-        if (section) {
-            const target = this.getSpreadOf(section)
-            if (!target) return
-            this.#index = -1
-            return this.goToSpread(target.index, target.side, 'page')
-        }
+        if (!section) return
+        const target = this.getSpreadOf(section)
+        this.#index = -1
+        this.#shownIndex = -1
+        if (target && await this.goToSpread(target.index, target.side, 'page')) return
+        // Do not undo a later successful navigation.
+        if (this.#shownIndex !== -1) return
+        this.#spreads = previous.spreads
+        this.#index = this.#shownIndex = previous.shownIndex
+        this.spread = previous.spread
+        this.defaultViewport = previous.viewport
     }
     get index() {
-        const spread = this.#spreads[this.#index]
-        const section = spread?.center ?? (this.#side === 'left'
-            ? spread.left ?? spread.right : spread.right ?? spread.left)
-        return this.book.sections.indexOf(section)
+        return (this.#center ?? (this.#side === 'left' ? this.#left : this.#right))?.index ?? -1
     }
     #reportLocation(reason) {
         this.dispatchEvent(new CustomEvent('relocate', { detail:
@@ -283,19 +343,24 @@ export class FixedLayout extends HTMLElement {
     async goToSpread(index, side, reason) {
         if (index < 0 || index > this.#spreads.length - 1) return
         if (index === this.#index) {
-            const changed = side && side !== this.#side
-            if (changed) this.#side = side
-            this.#render(side)
-            if (changed) this.#reportLocation(reason ?? 'page')
+            const newSide = this.#center ? 'center' : this.#left?.blank ? 'right'
+                : this.#right?.blank ? 'left' : side ?? this.#side
+            if (index !== this.#shownIndex) return
+            const changed = newSide !== this.#side
+            this.#side = newSide
+            const gen = ++this.#gen
+            await this.#renderPages(...[this.#left, this.#right, this.#center].filter(Boolean))
+            if (changed && gen === this.#gen) this.#reportLocation(reason ?? 'page')
             return
         }
         this.#index = index
         const spread = this.#spreads[index]
+        const gen = ++this.#gen
         let frames, loadedLeft
         try {
             if (spread.center) {
                 const index = this.book.sections.indexOf(spread.center)
-                const src = await spread.center?.load?.()
+                const src = await spread.center.load()
                 frames = { center: { index, src } }
             } else {
                 const indexL = this.book.sections.indexOf(spread.left)
@@ -303,23 +368,21 @@ export class FixedLayout extends HTMLElement {
                 const srcL = await spread.left?.load?.()
                 loadedLeft = spread.left
                 const srcR = await spread.right?.load?.()
-                const left = { index: indexL, src: srcL }
-                const right = { index: indexR, src: srcR }
-                frames = { left, right, side }
+                frames = { left: { index: indexL, src: srcL }, right: { index: indexR, src: srcR }, side }
             }
         } catch (e) {
             console.warn(e)
             console.warn(new Error(`Failed to load spread ${index}`))
-            if (index !== this.#shownIndex) loadedLeft?.unload?.()
-            // go back to the spread on screen, unless there is a newer move
-            if (index === this.#index) this.#index = this.#shownIndex
-            return
+            if (gen === this.#gen) {
+                if (index !== this.#shownIndex) loadedLeft?.unload?.()
+                this.#index = this.#shownIndex
+            }
+            return false
         }
-        // if a newer move has failed, this is where the reader is now
-        if (this.#index === this.#shownIndex) this.#index = index
-        this.#shownIndex = index
-        await this.#showSpread(frames)
-        this.#reportLocation(reason)
+        if (gen !== this.#gen) return false
+        if (!await this.#showSpread({ ...frames, gen, index })) return false
+        if (gen === this.#gen) this.#reportLocation(reason)
+        return true
     }
     async select(target) {
         await this.goTo(target)
@@ -331,26 +394,27 @@ export class FixedLayout extends HTMLElement {
         const section = book.sections[resolved.index]
         if (!section) return
         const { index, side } = this.getSpreadOf(section)
-        await this.goToSpread(index, side)
+        await this.goToSpread(index, side, resolved.reason)
     }
     async next() {
-        const s = this.rtl ? this.#goLeft() : this.#goRight()
-        if (!s) return this.goToSpread(this.#index + 1, this.rtl ? 'right' : 'left', 'page')
+        const s = await (this.rtl ? this.#goLeft() : this.#goRight())
+        if (!s) return await this.goToSpread(this.#index + 1, this.rtl ? 'right' : 'left', 'page')
     }
     async prev() {
-        const s = this.rtl ? this.#goRight() : this.#goLeft()
-        if (!s) return this.goToSpread(this.#index - 1, this.rtl ? 'left' : 'right', 'page')
+        const s = await (this.rtl ? this.#goRight() : this.#goLeft())
+        if (!s) return await this.goToSpread(this.#index - 1, this.rtl ? 'left' : 'right', 'page')
     }
     nextSection() {
-        // Narration consumes individual source pages, even if a spread
-        // shows two at once. Do not skip its already visible second page.
         const index = this.index + 1
         if (index >= 0 && index < this.book.sections.length) return this.goTo({ index })
     }
-    getContents() {
-        return [this.#left, this.#right, this.#center]
-            .filter(frame => frame?.iframe && !frame.blank)
-            .map(frame => ({ doc: frame.iframe.contentDocument, index: frame.index }))
+    getContents({ onlyVisible = true } = {}) {
+        const pages = this.rtl ? [this.#right, this.#left, this.#center]
+            : [this.#left, this.#right, this.#center]
+        return pages.filter(frame => frame?.iframe && !frame.blank
+            && (!onlyVisible || frame.element.style.display !== 'none'))
+            .map(frame => ({ doc: frame.iframe.contentDocument, index: frame.index,
+                overlayer: frame.overlayer }))
     }
     getRenderDetails() {
         return {
@@ -364,6 +428,8 @@ export class FixedLayout extends HTMLElement {
         }
     }
     destroy() {
+        for (const f of [this.#left, this.#right, this.#center]) f?.observer?.disconnect()
+        ++this.#gen
         this.#observer.unobserve(this)
     }
 }
