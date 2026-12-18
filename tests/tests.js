@@ -2,3 +2,6 @@ import './comic-book-tests.js'
 import './epubcfi-tests.js'
 import './paginator-turn-tests.js'
 import './search-tests.js'
+import { testSVGLinks } from './epub-svg-links-tests.js'
+
+await testSVGLinks()
