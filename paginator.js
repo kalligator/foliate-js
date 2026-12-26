@@ -1026,9 +1026,10 @@ export class Paginator extends HTMLElement {
         if (page !== textPage) await this.#scrollToPage(textPage, 'page')
     }
     #canGoToIndex(index) {
-        return index >= 0 && index <= this.sections.length - 1
+        return Number.isInteger(index) && index >= 0 && Boolean(this.sections?.[index])
     }
     async #goTo({ index, anchor, select}) {
+        if (!this.#canGoToIndex(index)) return
         if (index === this.#index) await this.#display({ index, anchor, select })
         else {
             const oldIndex = this.#index
@@ -1049,7 +1050,7 @@ export class Paginator extends HTMLElement {
     async goTo(target) {
         if (this.#locked) return
         const resolved = await target
-        if (this.#canGoToIndex(resolved.index)) return this.#goTo(resolved)
+        if (resolved && this.#canGoToIndex(resolved.index)) return this.#goTo(resolved)
     }
     #scrollPageBy(dir) {
         const page = this.page + dir
@@ -1091,16 +1092,19 @@ export class Paginator extends HTMLElement {
     async #turnPage(dir, distance) {
         if (this.#locked) return
         this.#locked = true
-        const prev = dir === -1
-        const shouldGo = await (prev ? this.#scrollPrev(distance) : this.#scrollNext(distance))
-        const index = this.#adjacentIndex(dir)
-        if (shouldGo && index >= 0) await this.#goTo({
-            index: index,
-            anchor: prev ? () => 1 : () => 0,
-        })
-        this.#turningSection = false
-        if (shouldGo || !this.hasAttribute('animated')) await wait(100)
-        this.#locked = false
+        try {
+            const prev = dir === -1
+            const shouldGo = await (prev ? this.#scrollPrev(distance) : this.#scrollNext(distance))
+            const index = this.#adjacentIndex(dir)
+            if (shouldGo && this.#canGoToIndex(index)) await this.#goTo({
+                index,
+                anchor: prev ? () => 1 : () => 0,
+            })
+            if (shouldGo || !this.hasAttribute('animated')) await wait(100)
+        } finally {
+            this.#turningSection = false
+            this.#locked = false
+        }
     }
     prev(distance) {
         return this.#turnPage(-1, distance)

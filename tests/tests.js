@@ -7,3 +7,4 @@ import './tts-tests.js'
 import { testSVGLinks } from './epub-svg-links-tests.js'
 
 await testSVGLinks()
+import './noble-extra-tests.js'

@@ -272,14 +272,19 @@ export class View extends HTMLElement {
             const activeClass = book.media.activeClass
             const playbackActiveClass = book.media.playbackActiveClass
             this.mediaOverlay = book.getMediaOverlay()
-            let lastActive
+            let lastActive, highlightGeneration = 0
             this.mediaOverlay.addEventListener('highlight', e => {
+                const generation = ++highlightGeneration
                 const resolved = this.resolveNavigation(e.detail.text)
+                if (!resolved) return
                 this.renderer.goTo(resolved)
                     .then(() => {
-                        const { doc } = this.renderer.getContents()
-                            .find(x => x.index === resolved.index)
-                        const el = resolved.anchor(doc)
+                        if (generation !== highlightGeneration) return
+                        const doc = this.renderer.getContents()
+                            .find(x => x.index === resolved.index)?.doc
+                        if (!doc) return
+                        const el = resolved.anchor?.(doc)
+                        if (!el?.classList) return
                         el.classList.add(activeClass)
                         if (playbackActiveClass) el.ownerDocument
                             .documentElement.classList.add(playbackActiveClass)
@@ -287,6 +292,7 @@ export class View extends HTMLElement {
                     })
             })
             this.mediaOverlay.addEventListener('unhighlight', () => {
+                ++highlightGeneration
                 const el = lastActive?.deref()
                 if (el) {
                     el.classList.remove(activeClass)
