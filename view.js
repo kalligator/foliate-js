@@ -390,7 +390,14 @@ export class View extends HTMLElement {
                     .then(x => x ? globalThis.open(href_, '_blank') : null)
                     .catch(e => console.error(e))
             else Promise.resolve(this.#emit('link', { a, href }, true))
-                .then(x => x ? this.goTo(href) : null)
+                .then(x => {
+                    if (!x) return
+                    // A focused source link can cause WebKit to bring it back
+                    // into view after the paginator moves to the destination.
+                    // Keep the focus behavior for cancelled and external links.
+                    if (doc.activeElement === a) a.blur?.()
+                    return this.goTo(href)
+                })
                 .catch(e => console.error(e))
         })
     }

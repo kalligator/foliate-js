@@ -24,9 +24,10 @@ const debounce = (f, wait, immediate) => {
 
 const lerp = (min, max, x) => x * (max - min) + min
 const easeOutQuad = x => 1 - (1 - x) * (1 - x)
-const animate = (a, b, duration, ease, render) => new Promise(resolve => {
+const animate = (a, b, duration, ease, render, stillCurrent = () => true) => new Promise(resolve => {
     let start
     const step = now => {
+        if (!stillCurrent()) return resolve(false)
         if (document.hidden) {
             render(lerp(a, b, 1))
             return resolve()
@@ -462,6 +463,8 @@ export class Paginator extends HTMLElement {
     #justAnchored = false
     #locked = false // while true, prevent any further navigation
     #turningSection = false // excludes the page-turn cooldown
+    #navigationGeneration = 0
+    #navigationPending = false
     #styles
     #styleMap = new WeakMap()
     #mediaQuery = matchMedia('(prefers-color-scheme: dark)')
@@ -635,9 +638,19 @@ export class Paginator extends HTMLElement {
                     this.#scrollToAnchor(selRange)
                 }
             })
-            doc.addEventListener('focusin', e => this.scrolled ? null :
-                // NOTE: `requestAnimationFrame` is needed in WebKit
-                requestAnimationFrame(() => this.#scrollToAnchor(e.target)))
+            doc.addEventListener('focusin', e => {
+                if (this.scrolled || this.#navigationPending) return
+                const generation = this.#navigationGeneration
+                const target = e.target
+                // NOTE: `requestAnimationFrame` is needed in WebKit. A link
+                // may start navigation between focus and this frame.
+                requestAnimationFrame(() => {
+                    if (generation === this.#navigationGeneration
+                        && !this.#navigationPending && !this.scrolled
+                        && this.#view?.document === doc && doc.activeElement === target)
+                        this.#scrollToAnchor(target)
+                })
+            })
         })
 
         this.#mediaQueryListener = () => {
@@ -825,8 +838,9 @@ export class Paginator extends HTMLElement {
             element[scrollProp] + delta))
     }
     snap(vx, vy) {
-        if (this.#turningSection) return
+        if (this.#turningSection || this.#navigationPending) return
         const view = this.#view
+        const generation = this.#navigationGeneration
         const velocity = this.#vertical ? vy : vx
         const [offset, a, b] = this.#scrollBounds
         const { start, end, pages, size } = this
@@ -837,12 +851,14 @@ export class Paginator extends HTMLElement {
             Math.max(min, Math.min(max, (start + end) / 2
                 + (isNaN(d) ? 0 : d))) / size)
 
-        this.#scrollToPage(page, 'snap').then(() => {
+        this.#scrollToPage(page, 'snap').then(completed => {
             const dir = page <= 0 ? -1 : page >= pages - 1 ? 1 : null
-            if (dir && view === this.#view && !this.#turningSection) return this.#goTo({
-                index: this.#adjacentIndex(dir),
-                anchor: dir < 0 ? () => 1 : () => 0,
-            })
+            if (completed !== false && dir && view === this.#view && !this.#turningSection
+                && !this.#navigationPending && generation === this.#navigationGeneration)
+                return this.#goTo({
+                    index: this.#adjacentIndex(dir),
+                    anchor: dir < 0 ? () => 1 : () => 0,
+                })
         })
     }
     #onTouchStart(e) {
@@ -855,6 +871,7 @@ export class Paginator extends HTMLElement {
         this.#touchState = {
             x: touch?.screenX, y: touch?.screenY,
             t: e.timeStamp,
+            generation: this.#navigationGeneration,
             vx: 0, xy: 0,
         }
     }
@@ -865,7 +882,8 @@ export class Paginator extends HTMLElement {
             return
         }
         const state = this.#touchState
-        if (!state) return
+        if (!state || this.#navigationPending
+            || state.generation !== this.#navigationGeneration) return
         if (state.pinched) return
         state.pinched = globalThis.visualViewport.scale > 1
         if (this.scrolled || state.pinched) return
@@ -898,7 +916,8 @@ export class Paginator extends HTMLElement {
     #onTouchEnd(e) {
         this.#touchScrolled = false
         const state = this.#touchState
-        if (this.scrolled || !state || this.hasAttribute('swipe-disabled')) return
+        if (this.scrolled || !state || this.hasAttribute('swipe-disabled')
+            || this.#navigationPending || state.generation !== this.#navigationGeneration) return
 
         const doc = e?.target?.ownerDocument || document
         const sel = doc.getSelection()
@@ -913,7 +932,8 @@ export class Paginator extends HTMLElement {
         // anything that doesn't work
         const view = this.#view
         requestAnimationFrame(() => {
-            if (view === this.#view && globalThis.visualViewport.scale === 1
+            if (view === this.#view && state.generation === this.#navigationGeneration
+                && !this.#navigationPending && globalThis.visualViewport.scale === 1
                 && !this.hasAttribute('swipe-disabled') && this.#touchState === state
                 && !(doc.getSelection()?.rangeCount && !doc.getSelection().isCollapsed))
                 this.snap(state.vx, state.vy)
@@ -956,14 +976,18 @@ export class Paginator extends HTMLElement {
         // FIXME: vertical-rl only, not -lr
         if (this.scrolled && this.#vertical) offset = -offset
         const duration = pageTurnAnimationDuration(this.getAttribute('animation-duration'))
-        if (duration > 0 && (reason === 'snap' || smooth) && this.hasAttribute('animated')) return animate(
-            element[scrollProp], offset, duration, easeOutQuad,
-            x => element[scrollProp] = x,
-        ).then(() => {
-            this.#scrollBounds = [offset, this.atStart ? 0 : size, this.atEnd ? 0 : size]
-            this.#afterScroll(reason)
-        })
-        else {
+        if (duration > 0 && (reason === 'snap' || smooth) && this.hasAttribute('animated')) {
+            const generation = this.#navigationGeneration
+            const view = this.#view
+            const stillCurrent = () => reason !== 'snap' || (generation === this.#navigationGeneration
+                && view === this.#view && !this.#navigationPending)
+            return animate(element[scrollProp], offset, duration, easeOutQuad,
+                x => element[scrollProp] = x, stillCurrent).then(completed => {
+                if (completed === false || !stillCurrent()) return false
+                this.#scrollBounds = [offset, this.atStart ? 0 : size, this.atEnd ? 0 : size]
+                this.#afterScroll(reason)
+            })
+        } else {
             element[scrollProp] = offset
             this.#scrollBounds = [offset, this.atStart ? 0 : size, this.atEnd ? 0 : size]
             this.#afterScroll(reason)
@@ -1074,21 +1098,25 @@ export class Paginator extends HTMLElement {
     }
     async #goTo({ index, anchor, select}) {
         if (!this.#canGoToIndex(index)) return
-        if (index === this.#index) return this.#display({ index, anchor, select })
-        else {
+        const generation = ++this.#navigationGeneration
+        this.#navigationPending = true
+        try {
+            if (index === this.#index) return await this.#display({ index, anchor, select })
             const oldIndex = this.#index
             const onLoad = detail => {
                 this.sections[oldIndex]?.unload?.()
                 this.setStyles(this.#styles)
                 this.dispatchEvent(new CustomEvent('load', { detail }))
             }
-            return this.#display(Promise.resolve().then(() => this.sections[index].load())
+            return await this.#display(Promise.resolve().then(() => this.sections[index].load())
                 .then(src => ({ index, src, anchor, onLoad, select }))
                 .catch(e => {
                     console.warn(e)
                     console.warn(new Error(`Failed to load section ${index}`))
                     return {}
                 }))
+        } finally {
+            if (generation === this.#navigationGeneration) this.#navigationPending = false
         }
     }
     async goTo(target) {
@@ -1219,6 +1247,8 @@ export class Paginator extends HTMLElement {
         this.#view.document.defaultView.focus()
     }
     destroy() {
+        this.#navigationGeneration++
+        this.#navigationPending = false
         this.#observer.unobserve(this)
         this.#view?.destroy()
         this.#view = null
