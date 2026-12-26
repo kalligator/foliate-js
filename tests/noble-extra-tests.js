@@ -31,3 +31,24 @@ try {
  emitter.dispatchEvent(new CustomEvent('highlight',{detail:{text:'2'}}));await delay(60)
  console.assert(a.index===0&&b.index===1,'missing document does not mutate indexes')
 } finally {v.renderer.destroy=()=>{};v.close();v.remove()}
+
+// Exercise the actual click path, not only resource rewriting. External test
+// handlers cancel the event so this fixture can never launch a real URL.
+const { EPUB } = await import('../epub.js')
+const { svgLinksFiles } = await import('./epub-svg-links-tests.js')
+const book = await new EPUB({loadText:path=>svgLinksFiles[path],loadBlob:path=>new Blob([svgLinksFiles[path]]),getSize:path=>svgLinksFiles[path]?.length ?? 0}).init()
+const svgView=document.createElement('foliate-view'); svgView.style.cssText='width:480px;height:400px';document.body.append(svgView)
+try {
+ await svgView.open(book); await svgView.goTo(0); await delay(50)
+ let external, internal
+ svgView.addEventListener('external-link',e=>{external=e.detail.href;e.preventDefault()})
+ svgView.addEventListener('link',e=>{internal=e.detail.href})
+ let doc=svgView.renderer.getContents()[0]?.doc
+ doc.addEventListener('click',e=>e.preventDefault(),{capture:true})
+ const click=id=>doc.getElementById(id).dispatchEvent(new doc.defaultView.MouseEvent('click',{bubbles:true,cancelable:true}))
+ click('external-target'); await delay(100)
+ console.assert(external==='https://example.invalid/reference','SVG XLink external event preserves URL')
+ click('both-target'); for(let i=0;i<30&&svgView.renderer.getContents()[0]?.index!==1;i++)await delay(30)
+ console.assert(internal?.endsWith('two.xhtml#target'),'ordinary href wins over XLink')
+ console.assert(svgView.renderer.getContents()[0]?.index===1,'SVG internal anchor navigates to second chapter')
+} finally {svgView.close();svgView.remove()}
