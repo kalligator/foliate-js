@@ -222,6 +222,7 @@ export class TTS {
     #list
     #ranges
     #lastMark
+    #currentBlock
     #serializer = new XMLSerializer()
     constructor(doc, textWalker, highlight, granularity) {
         this.doc = doc
@@ -229,6 +230,7 @@ export class TTS {
         this.#list = new ListIterator(getBlocks(doc), range => {
             const { entries, ssml } = getFragmentWithMarks(range, textWalker, granularity)
             this.#ranges = new Map(entries)
+            this.#currentBlock = range
             return [ssml, range]
         })
     }
@@ -282,13 +284,19 @@ export class TTS {
                 mark = name
                 break
             }
+        this.#lastMark = mark
         return this.#speak(doc, ssml => this.#getMarkElement(ssml, mark))
+    }
+    // The actual source range of the current spoken unit, never an estimated
+    // word index. Daemons without SSML index notifications retain the block.
+    getSpeechRange(mark = this.#lastMark) {
+        return (mark == null ? this.#currentBlock : this.#ranges?.get(mark))?.cloneRange()
     }
     setMark(mark) {
         const range = this.#ranges.get(mark)
         if (range) {
             this.#lastMark = mark
-            this.highlight(range.cloneRange())
+            return this.highlight(range.cloneRange())
         }
     }
 }

@@ -8,3 +8,4 @@ import { testSVGLinks } from './epub-svg-links-tests.js'
 
 await testSVGLinks()
 import './noble-extra-tests.js'
+import './speech-range-tests.js'
