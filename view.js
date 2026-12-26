@@ -241,7 +241,7 @@ export class View extends HTMLElement {
         })
     }
     async open(book, { CFI } = {}) {
-        this.CFI = CFI ?? await import('./epubcfi.js')
+        this.CFI = CFI ?? book?.CFI ?? await import('./epubcfi.js')
         if (typeof book === 'string'
         || typeof book.arrayBuffer === 'function'
         || book.isDirectory) book = await makeBook(book, { CFI: this.CFI })
