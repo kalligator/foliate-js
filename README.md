@@ -203,9 +203,12 @@ foliate-view::part(head) {
 ### The Fixed Layout renderer
 
 This renderer's layout can be configured by setting the following attributes:
-- `zoom`: a [boolean attribute](https://developer.mozilla.org/en-US/docs/Glossary/Boolean/HTML), `fit-width` or `fit-page`. Scales the fixed layout accordingly.
+- `zoom`: a numeric scale, `fit-width` or `fit-page`. Scales the fixed layout accordingly.
 - `spread`: changes the `rendition:spread` and respreads the book. It can be used to dynamically enable and disable synthetic spreads.
+- `max-column-count`: set to 1 to display single pages.
 - `odd-pages`: set to `recto` or `verso` to force the first page to be on the front or back side of the book when spreading. If set to neither one, the first page is determined based on the information embedded in the e-book (if any).
+
+Use `view.open(file, { smartSpreads: true })` to opt in to comic landscape-page detection; unsupported or unreadable image metadata uses ordinary spreading.
 
 ### EPUB CFI
 

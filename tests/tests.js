@@ -18,3 +18,5 @@ import './noble-input-tests.js'
 import './noble-fixed-overlay-tests.js'
 
 import './noble-embedder-api-tests.js'
+
+import './noble-comic-spread-tests.js'
