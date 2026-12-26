@@ -149,4 +149,5 @@ await test('fixed-layout standalone SVG retains its viewport root', async () => 
 })
 urls.forEach(URL.revokeObjectURL)
 await import('./noble-navigation-race-tests.js')
+await import('./noble-background-privacy-tests.js')
 console.log('RELIABILITY_COMPLETE')

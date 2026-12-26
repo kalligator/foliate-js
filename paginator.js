@@ -195,12 +195,16 @@ const getDirection = doc => {
     return { vertical, rtl }
 }
 
-const getBackground = doc => {
-    const bodyStyle = doc.defaultView.getComputedStyle(doc.body)
-    return bodyStyle.backgroundColor === 'rgba(0, 0, 0, 0)'
-        && bodyStyle.backgroundImage === 'none'
-        ? doc.defaultView.getComputedStyle(doc.documentElement).background
-        : bodyStyle.background
+// The margins live in the host, outside the chapter's CSP. Never copy an
+// author background image (including URL-bearing compound CSS images) out of
+// the iframe. A solid color keeps page margins coherent without network loads.
+const getBackgroundColor = doc => {
+    const { defaultView } = doc
+    const color = defaultView.getComputedStyle(doc.body).backgroundColor
+    const transparent = color === 'transparent'
+        || /^rgba\(.*,[ ]*0(?:\.0+)?\)$/.test(color)
+        || /\/[ ]*0(?:\.0+)?[ ]*\)$/.test(color)
+    return transparent ? defaultView.getComputedStyle(doc.documentElement).backgroundColor : color
 }
 
 const makeMarginals = (length, part) => Array.from({ length }, () => {
@@ -279,7 +283,7 @@ class View {
 
                 // The frame must participate in layout for computed styles.
                 const { vertical, rtl } = getDirection(doc)
-                const background = getBackground(doc)
+                const background = getBackgroundColor(doc)
 
                 this.#vertical = vertical
                 this.#rtl = rtl
@@ -655,7 +659,7 @@ export class Paginator extends HTMLElement {
 
         this.#mediaQueryListener = () => {
             if (!this.#view?.ready) return
-            this.#background.style.background = getBackground(this.#view.document)
+            this.#background.style.backgroundColor = getBackgroundColor(this.#view.document)
         }
         this.#mediaQuery.addEventListener('change', this.#mediaQueryListener)
     }
@@ -714,9 +718,8 @@ export class Paginator extends HTMLElement {
         this.#rtl = rtl
         this.#top.classList.toggle('vertical', vertical)
 
-        // set background to `doc` background
-        // this is needed because the iframe does not fill the whole element
-        this.#background.style.background = background
+        // Match the chapter color in the exposed margin, not its images.
+        this.#background.style.backgroundColor = background
 
         const { width, height } = this.#container.getBoundingClientRect()
         const size = vertical ? height : width
@@ -1235,7 +1238,7 @@ export class Paginator extends HTMLElement {
         // NOTE: needs `requestAnimationFrame` in Chromium
         requestAnimationFrame(() => {
             if (this.#view?.ready)
-                this.#background.style.background = getBackground(this.#view.document)
+                this.#background.style.backgroundColor = getBackgroundColor(this.#view.document)
         })
 
         // needed because the resize observer doesn't work in Firefox
