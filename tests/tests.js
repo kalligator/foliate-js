@@ -10,3 +10,4 @@ await testSVGLinks()
 import './noble-extra-tests.js'
 import './speech-range-tests.js'
 import './quote-image-tests.js'
+import './noble-pdf-extra-tests.js'

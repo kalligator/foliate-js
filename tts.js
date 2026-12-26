@@ -35,13 +35,15 @@ const getAlphabet = el => {
     return x ? x : el.parentElement ? getAlphabet(el.parentElement) : null
 }
 
-const getSegmenter = (lang = 'en', granularity = 'word') => {
-    // `lang` may be explicitly null when getLang() walks to the document
-    // root without finding a language attribute — common for PDFs, which
-    // almost never declare a language. The default parameter above only
-    // applies when the argument is `undefined`, not `null`, so we need a
-    // separate fallback here to avoid `Intl.Segmenter(null, ...)` throwing.
-    const segmenter = new Intl.Segmenter(lang || 'en', { granularity })
+const getSegmenter = (lang, granularity = 'word') => {
+    // Use the reader environment's locale if document metadata is absent
+    // or malformed. Never force a particular reading language.
+    let segmenter
+    try { segmenter = new Intl.Segmenter(lang || undefined, { granularity }) }
+    catch (e) {
+        if (!(e instanceof RangeError)) throw e
+        segmenter = new Intl.Segmenter(undefined, { granularity })
+    }
     const granularityIsWord = granularity === 'word'
     return function* (strs, makeRange) {
         const str = strs.join('')

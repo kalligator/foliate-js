@@ -592,7 +592,13 @@ export class View extends HTMLElement {
         this.#searchResults.clear()
     }
     async initTTS(granularity = 'word', highlight) {
-        const doc = this.renderer.getContents()[0].doc
+        const contents = this.renderer.getContents()
+        const visible = this.isFixedLayout ? contents.find(({ doc }) => {
+            const frame = doc?.defaultView?.frameElement
+            return frame && frame.style.display !== 'none' && frame.parentElement?.style.display !== 'none'
+        }) : contents[0]
+        const doc = visible?.doc
+        if (!doc) { this.tts = null; return }
         if (this.tts && this.tts.doc === doc) return
         const { TTS } = await import('./tts.js')
         this.tts = new TTS(doc, textWalker, highlight || (range => {
@@ -600,8 +606,7 @@ export class View extends HTMLElement {
             // the PDF renderer is fixed-layout and has no notion of an
             // anchor to scroll to. Guard the call so that TTS still works
             // on PDFs, just without sentence-highlight sync.
-            if (typeof this.renderer.scrollToAnchor === 'function')
-                this.renderer.scrollToAnchor(range, true)
+            return this.renderer.scrollToAnchor?.(range, true)
         }), granularity)
     }
     startMediaOverlay() {

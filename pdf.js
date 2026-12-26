@@ -87,7 +87,7 @@ const renderPage = async (page, getImageBlob) => {
     }
     const src = URL.createObjectURL(new Blob([`
         <!DOCTYPE html>
-        <html lang="en">
+        <html>
         <meta charset="utf-8">
         <meta name="viewport" content="width=${viewport.width}, height=${viewport.height}">
         <style>
@@ -111,7 +111,18 @@ const renderPage = async (page, getImageBlob) => {
         <div class="textLayer"></div>
         <div class="annotationLayer"></div>
     `], { type: 'text/html' }))
-    const onZoom = ({ doc, scale }) => render(page, doc, scale)
+    // Queue renders for a particular document, dropping stale pending zooms.
+    // A concurrent first render must not create overlapping text layers.
+    const requests = new WeakMap()
+    const onZoom = ({ doc, scale }) => {
+        const previous = requests.get(doc)
+        const request = {}
+        request.work = (previous?.work ?? Promise.resolve()).catch(() => {}).then(() => {
+            if (requests.get(doc) === request) return render(page, doc, scale)
+        })
+        requests.set(doc, request)
+        return request.work
+    }
     return { src, onZoom }
 }
 
