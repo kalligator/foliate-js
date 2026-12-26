@@ -121,6 +121,15 @@ const resolvePlainURL = (url, relativeTo) => {
     return relativeTo.slice(0, relativeTo.lastIndexOf('/') + 1) + path + hash
 }
 
+// Preserve escaped literal percent signs in internal paths, as well as URI
+// delimiters already preserved by decodeURI. Decode only these path escapes
+// once, at the archive I/O boundary, never encoded separators or traversal.
+const decodeURIPath = path => decodeURI(path.replace(/%25/gi, '%2525'))
+    .replace(/%3f/gi, '%3F')
+const decodeArchivePath = path => path.replace(/%(23|25|3f)/gi,
+    (_, code) => String.fromCharCode(parseInt(code, 16)))
+const encodeArchivePath = path => path.replace(/[#%?]/g, encodeURIComponent)
+
 const resolveURL = (url, relativeTo) => {
     const plain = resolvePlainURL(url, relativeTo)
     if (plain != null) return plain
@@ -130,7 +139,10 @@ const resolveURL = (url, relativeTo) => {
         const root = 'https://invalid.invalid/'
         const obj = new URL(url, root + relativeTo)
         obj.search = ''
-        return decodeURI(obj.href.replace(root, ''))
+        const href = obj.href.replace(root, '')
+        const i = href.indexOf('#')
+        return i < 0 ? decodeURIPath(href)
+            : decodeURIPath(href.slice(0, i)) + decodeURI(href.slice(i))
     } catch(e) {
         console.warn(e)
         return url
@@ -206,7 +218,10 @@ const getMetadata = opf => {
     const $metadata = $(opf.documentElement, 'metadata')
 
     // first pass: convert to JS objects
-    const els = Object.groupBy($metadata.children, el =>
+    const children = Array.from($metadata.children).flatMap(el =>
+        el.namespaceURI === NS.OPF && ['dc-metadata', 'x-metadata'].includes(el.localName)
+            ? Array.from(el.children) : [el])
+    const els = Object.groupBy(children, el =>
         el.namespaceURI === NS.DC ? 'dc'
         : el.namespaceURI === NS.OPF && el.localName === 'meta' ?
             (el.hasAttribute('name') ? 'legacyMeta' : 'meta') : '')
@@ -234,7 +249,7 @@ const getMetadata = opf => {
         if (!els) return null
         return Object.groupBy(els.map(parse), x => x.property)
     }
-    const dc = Object.fromEntries(Object.entries(Object.groupBy(els.dc, el => el.localName))
+    const dc = Object.fromEntries(Object.entries(Object.groupBy(els.dc ?? [], el => el.localName))
         .map(([name, els]) => [name, els.map(parse)]))
     const properties = getProperties() ?? {}
     const legacyMeta = Object.fromEntries(els.legacyMeta?.map(el =>
@@ -345,7 +360,7 @@ const getMetadata = opf => {
 
 const parseNav = (doc, resolve = f => f) => {
     const { $, $$, $$$ } = childGetter(doc, NS.XHTML)
-    const resolveHref = href => href ? decodeURI(resolve(href)) : null
+    const resolveHref = href => href ? resolve(href) : null
     const parseLI = getType => $li => {
         const $a = $($li, 'a') ?? $($li, 'span')
         const $ol = $($li, 'ol')
@@ -376,7 +391,7 @@ const parseNav = (doc, resolve = f => f) => {
 
 const parseNCX = (doc, resolve = f => f) => {
     const { $, $$ } = childGetter(doc, NS.NCX)
-    const resolveHref = href => href ? decodeURI(resolve(href)) : null
+    const resolveHref = href => href ? resolve(href) : null
     const parseItem = el => {
         const $label = $(el, 'navLabel')
         const $content = $(el, 'content')
@@ -715,6 +730,8 @@ class Resources {
             .map(getAttributes('href', 'id', 'media-type', 'properties', 'media-overlay'))
             .map(item => {
                 item.href = resolveHref(item.href)
+                // EPUB 2 permitted this deprecated media type for XHTML.
+                if (item.mediaType === 'text/x-oeb1-document') item.mediaType = MIME.XHTML
                 item.properties = item.properties?.split(/\s/)
                 return item
             })
@@ -1006,9 +1023,9 @@ export class EPUB {
     #loader
     #encryption
     constructor({ loadText, loadBlob, getSize, sha1 }) {
-        this.loadText = loadText
-        this.loadBlob = loadBlob
-        this.getSize = getSize
+        this.loadText = path => loadText(decodeArchivePath(path))
+        this.loadBlob = path => loadBlob(decodeArchivePath(path))
+        this.getSize = path => getSize(decodeArchivePath(path))
         this.#encryption = new Encryption(deobfuscators(sha1))
     }
     async #loadXML(uri) {
@@ -1030,7 +1047,7 @@ ${doc.querySelector('parsererror').innerText}`)
             .filter(file => file.mediaType === 'application/oebps-package+xml')
 
         if (!opfs.length) throw new Error('No package document defined in container')
-        const opfPath = opfs[0].fullPath
+        const opfPath = encodeArchivePath(opfs[0].fullPath)
         const opf = await this.#loadXML(opfPath)
         if (!opf) throw new Error('Failed to load package document')
 
@@ -1119,7 +1136,10 @@ ${doc.querySelector('parsererror').innerText}`)
     }
     resolveHref(href) {
         const [path, hash] = href.split('#')
-        const item = this.resources.getItemByHref(decodeURI(path))
+        // The path is normally already resolved. Also accept directly supplied
+        // encoded URLs without changing a literal archive escape into a delimiter.
+        const item = this.resources.getItemByHref(path)
+            ?? this.resources.getItemByHref(decodeURIPath(path))
         if (!item) return null
         const index = this.resources.spine.findIndex(({ idref }) => idref === item.id)
         const anchor = hash ? doc => getHTMLFragment(doc, hash) : () => 0
