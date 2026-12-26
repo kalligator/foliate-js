@@ -19,7 +19,7 @@ try {
  console.assert(shown().length===2,'double spread initially has two visible pages');const before=shown()[0]?.doc?.defaultView.frameElement.parentElement.style.width
  host.style.transform='scale(1.5)';f.setAttribute('zoom','fit-width');f.setAttribute('zoom','fit-page');await wait(120)
  const after=shown()[0]?.doc?.defaultView.frameElement.parentElement.style.width;console.assert(before===after,'scaled ancestor does not alter fit-page width')
- host.style.transform='none';f.setAttribute('max-column-count','1');await wait(120);console.assert(shown().length===1,'single column mode shows one fixed page');await f.next();console.assert(f.index===2,'single column advances one page');f.setAttribute('max-column-count','2');await wait(80);console.assert(shown().length===2,'return to two columns restores spread')
+ host.style.transform='none';f.setAttribute('max-column-count','1');await wait(120);console.assert(shown().length===1,'single column mode shows one fixed page');console.assert(shown()[0]?.index===1,'visible fixed section retains real index');await f.nextSection();console.assert(f.index===2&&shown()[0]?.index===2,'single column advances one page');await f.goTo({index:1});console.assert(f.index===1&&shown()[0]?.index===1,'same-spread navigation updates the visible page and current index');f.setAttribute('max-column-count','2');await wait(80);console.assert(shown().length===2,'return to two columns restores spread')
 } finally {f.destroy();host.remove();urls.forEach(URL.revokeObjectURL)}
 // Actual fixed-layout TTS when its renderer has no scrollToAnchor.
 const v=document.createElement('foliate-view');v.style.cssText='width:480px;height:400px';document.body.append(v)

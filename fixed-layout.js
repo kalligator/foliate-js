@@ -92,14 +92,14 @@ export class FixedLayout extends HTMLElement {
         iframe.setAttribute('scrolling', 'no')
         iframe.setAttribute('part', 'filter')
         this.#root.append(element)
-        if (!src) return { blank: true, element, iframe }
+        if (!src) return { index, blank: true, element, iframe }
         return new Promise(resolve => {
             iframe.addEventListener('load', () => {
                 const doc = iframe.contentDocument
                 this.dispatchEvent(new CustomEvent('load', { detail: { doc, index } }))
                 const { width, height } = getViewport(doc, this.defaultViewport)
                 resolve({
-                    element, iframe,
+                    index, element, iframe,
                     width: parseFloat(width),
                     height: parseFloat(height),
                     onZoom,
@@ -272,7 +272,10 @@ export class FixedLayout extends HTMLElement {
     async goToSpread(index, side, reason) {
         if (index < 0 || index > this.#spreads.length - 1) return
         if (index === this.#index) {
+            const changed = side && side !== this.#side
+            if (changed) this.#side = side
             this.#render(side)
+            if (changed) this.#reportLocation(reason ?? 'page')
             return
         }
         this.#index = index
@@ -327,11 +330,11 @@ export class FixedLayout extends HTMLElement {
         const s = this.rtl ? this.#goRight() : this.#goLeft()
         if (!s) return this.goToSpread(this.#index - 1, this.rtl ? 'left' : 'right', 'page')
     }
+    nextSection() { return this.next() }
     getContents() {
-        return Array.from(this.#root.querySelectorAll('iframe'), frame => ({
-            doc: frame.contentDocument,
-            // TODO: index, overlayer
-        }))
+        return [this.#left, this.#right, this.#center]
+            .filter(frame => frame?.iframe && !frame.blank)
+            .map(frame => ({ doc: frame.iframe.contentDocument, index: frame.index }))
     }
     destroy() {
         this.#observer.unobserve(this)

@@ -593,10 +593,11 @@ export class View extends HTMLElement {
     }
     async initTTS(granularity = 'word', highlight) {
         const contents = this.renderer.getContents()
-        const visible = this.isFixedLayout ? contents.find(({ doc }) => {
+        const visiblePages = this.isFixedLayout ? contents.filter(({ doc }) => {
             const frame = doc?.defaultView?.frameElement
             return frame && frame.style.display !== 'none' && frame.parentElement?.style.display !== 'none'
-        }) : contents[0]
+        }) : contents
+        const visible = visiblePages.find(item => item.index === this.renderer.index) ?? visiblePages[0]
         const doc = visible?.doc
         if (!doc) { this.tts = null; return }
         if (this.tts && this.tts.doc === doc) return
