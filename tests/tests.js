@@ -24,3 +24,5 @@ import './noble-comic-spread-tests.js'
 import './noble-mobi-native-tests.js'
 
 import './noble-srcset-tests.js'
+
+import "./noble-scrolled-image-tests.js"
