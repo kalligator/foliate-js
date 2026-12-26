@@ -20,3 +20,5 @@ import './noble-fixed-overlay-tests.js'
 import './noble-embedder-api-tests.js'
 
 import './noble-comic-spread-tests.js'
+
+import './noble-mobi-native-tests.js'

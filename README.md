@@ -389,9 +389,12 @@ Vendored libraries:
 ### Bounded MOBI decoding
 
 `new MOBI({ unzlib, maxTextBytes, maxRecordBytes, strictResourceErrors })` can
-limit decoded text and records when importing untrusted books. Size limits default
-to `Infinity`; `strictResourceErrors` defaults to `false`. Malformed PalmDOC
-references, cyclic HUFF dictionaries, invalid index tables, and unknown encodings
-raise errors rather than hanging or producing corrupted text.
+limit decoded text and records. The default limits are 64 MiB total text/dictionary
+and 4 MiB per decoded record; limits must be positive finite integers.
+`strictResourceErrors` defaults to `false`. Malformed PalmDOC references,
+cyclic HUFF dictionaries, invalid index tables and record offsets raise errors.
+Legacy text decoder replacement behavior is preserved. These checks do not
+guarantee comprehensive safety of every resource decoder, including compressed
+embedded font resources.
 
 Run the focused decoder tests with `node --test tests/mobi-safety.test.mjs`.

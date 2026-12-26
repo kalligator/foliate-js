@@ -228,7 +228,15 @@ const countUnsetEnd = x => {
     return count
 }
 
-export const decompressPalmDOC = (array, maxBytes = Infinity) => {
+const DEFAULT_TEXT_LIMIT = 64 * 1024 * 1024
+const DEFAULT_RECORD_LIMIT = 4 * 1024 * 1024
+const safeLimit = value => {
+    if (!Number.isSafeInteger(value) || value <= 0) throw new RangeError('MOBI limits must be positive finite integers')
+    return value
+}
+
+export const decompressPalmDOC = (array, maxBytes = DEFAULT_RECORD_LIMIT) => {
+    safeLimit(maxBytes)
     let output = []
     for (let i = 0; i < array.length; i++) {
         const byte = array[i]
@@ -268,7 +276,8 @@ const read32Bits = (byteArray, from) => {
     return (bits >> (8n - BigInt(end & 7))) & 0xffffffffn
 }
 
-export const huffcdic = async (mobi, loadRecord, maxBytes = Infinity, maxDictionaryBytes = Infinity) => {
+export const huffcdic = async (mobi, loadRecord, maxBytes = DEFAULT_RECORD_LIMIT, maxDictionaryBytes = DEFAULT_TEXT_LIMIT) => {
+    safeLimit(maxBytes); safeLimit(maxDictionaryBytes)
     const huffRecord = await loadRecord(mobi.huffcdic)
     const { magic, offset1, offset2 } = getStruct(HUFF_HEADER, huffRecord)
     if (magic !== 'HUFF' || offset1 + 1024 > huffRecord.byteLength || offset2 + 256 > huffRecord.byteLength) throw new Error('Invalid HUFF record')
@@ -313,7 +322,8 @@ export const huffcdic = async (mobi, loadRecord, maxBytes = Infinity, maxDiction
     const active = new Set()
     const decompress = (byteArray, depth = 0) => {
         if (depth > 64) throw new Error('HUFF recursion limit exceeded')
-        let output = new Uint8Array()
+        const chunks = []
+        let outputLength = 0
         const bitLength = byteArray.byteLength * 8
         for (let i = 0; i < bitLength;) {
             const bits = Number(read32Bits(byteArray, i))
@@ -333,16 +343,20 @@ export const huffcdic = async (mobi, loadRecord, maxBytes = Infinity, maxDiction
             if (!decompressed) {
                 // the result is itself compressed
                 active.add(code)
-                result = decompress(result, depth + 1)
-                active.delete(code)
+                try { result = decompress(result, depth + 1) }
+                finally { active.delete(code) }
                 dictionaryBytes += result.length - dictionary[code][0].length
                 if (dictionaryBytes > maxDictionaryBytes) throw new Error('HUFF dictionary expansion limit exceeded')
                 // cache the result for next time
                 dictionary[code] = [result, true]
             }
-            if (output.length + result.length > maxBytes) throw new Error('HUFF expansion limit exceeded')
-            output = concatTypedArray(output, result)
+            outputLength += result.length
+            if (outputLength > maxBytes || chunks.length >= maxBytes) throw new Error('HUFF expansion limit exceeded')
+            chunks.push(result)
         }
+        const output = new Uint8Array(outputLength)
+        let offset = 0
+        for (const chunk of chunks) { output.set(chunk, offset); offset += chunk.length }
         return output
     }
     return decompress
@@ -468,8 +482,7 @@ const getNCX = async (indxIndex, loadRecord) => {
 const getEXTH = (buf, encoding) => {
     const { magic, count } = getStruct(EXTH_HEADER, buf)
     if (magic !== 'EXTH' || count > 4096 || count > (buf.byteLength - 12) / 8) throw new Error('Invalid EXTH header')
-    if (!MOBI_ENCODING[encoding]) throw new Error('Unsupported MOBI encoding')
-    const decoder = new TextDecoder(MOBI_ENCODING[encoding], { fatal: true })
+    const decoder = getDecoder(encoding)
     const results = {}
     let offset = 12
     for (let i = 0; i < count; i++) {
@@ -525,15 +538,20 @@ class PDB {
         this.#file = file
         const pdb = getStruct(PDB_HEADER, await file.slice(0, 78).arrayBuffer())
         this.pdb = pdb
+        const tableEnd = 78 + pdb.numRecords * 8
+        if (!pdb.numRecords || tableEnd > file.size) throw new Error('Invalid PDB record table')
         const buffer = await file.slice(78, 78 + pdb.numRecords * 8).arrayBuffer()
         // get start and end offsets for each record
-        this.#offsets = Array.from({ length: pdb.numRecords },
+        const offsets = Array.from({ length: pdb.numRecords },
             (_, i) => getUint(buffer.slice(i * 8, i * 8 + 4)))
-            .map((x, i, a) => [x, a[i + 1]])
+        if (offsets.some((x, i) => x < tableEnd || x > file.size || (i > 0 && x < offsets[i - 1])))
+            throw new Error('Invalid PDB record offsets')
+        this.#offsets = offsets.map((x, i, a) => [x, a[i + 1] ?? file.size])
     }
     loadRecord(index) {
         const offsets = this.#offsets[index]
         if (!offsets) throw new RangeError('Record index out of bounds')
+        if (offsets[1] - offsets[0] > DEFAULT_TEXT_LIMIT) throw new Error('MOBI raw record limit exceeded')
         return this.#file.slice(...offsets).arrayBuffer()
     }
     async loadMagic(index) {
@@ -549,12 +567,13 @@ export class MOBI extends PDB {
     #encoder
     #decompress
     #removeTrailingEntries
-    constructor({ unzlib, maxTextBytes = Infinity, maxRecordBytes = Infinity, strictResourceErrors = false }) {
+    constructor({ unzlib, maxTextBytes = DEFAULT_TEXT_LIMIT, maxRecordBytes = DEFAULT_RECORD_LIMIT, strictResourceErrors = false }) {
         super()
-        this.maxTextBytes = maxTextBytes
+        this.maxTextBytes = safeLimit(maxTextBytes)
         this.strictResourceErrors = strictResourceErrors
-        this.maxRecordBytes = maxRecordBytes
+        this.maxRecordBytes = safeLimit(maxRecordBytes)
         this.textBytes = new Map()
+        this.totalTextBytes = 0
         this.unzlib = unzlib
     }
     async open(file) {
@@ -595,8 +614,7 @@ export class MOBI extends PDB {
     }
     async #setup() {
         const { palmdoc, mobi } = this.headers
-        if (!MOBI_ENCODING[mobi.encoding]) throw new Error('Unsupported MOBI encoding')
-        this.#decoder = new TextDecoder(MOBI_ENCODING[mobi.encoding], { fatal: true })
+        this.#decoder = getDecoder(mobi.encoding)
         // `TextEncoder` only supports UTF-8
         // we are only encoding ASCII anyway, so I think it's fine
         this.#encoder = new TextEncoder()
@@ -616,10 +634,12 @@ export class MOBI extends PDB {
         this.#removeTrailingEntries = array => {
             for (let i = 0; i < numTrailingEntries; i++) {
                 const length = getVarLenFromEnd(array)
+                if (!length || length > array.length) throw new Error('Invalid MOBI trailing entry')
                 array = array.subarray(0, -length)
             }
             if (multibyte) {
                 const length = (array[array.length - 1] & 0b11) + 1
+                if (length > array.length) throw new Error('Invalid MOBI trailing bytes')
                 array = array.subarray(0, -length)
             }
             return array
@@ -644,9 +664,10 @@ export class MOBI extends PDB {
             .then(this.#decompress)
             .then(data => {
                 if (data.byteLength > this.maxRecordBytes) throw new Error('MOBI record limit exceeded')
-                this.textBytes.set(index, data.byteLength)
-                const total = [...this.textBytes.values()].reduce((sum, length) => sum + length, 0)
+                const total = this.totalTextBytes - (this.textBytes.get(index) ?? 0) + data.byteLength
                 if (total > this.maxTextBytes) throw new Error('MOBI text expansion limit exceeded')
+                this.textBytes.set(index, data.byteLength)
+                this.totalTextBytes = total
                 return data
             })
     }
