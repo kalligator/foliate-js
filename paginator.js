@@ -231,6 +231,7 @@ class View {
     #column = true
     #size
     #layout = {}
+    #quirksBlockSize
     // true from the document's load until destroy(): before it the iframe's
     // document is not the section's (or not fully parsed), after it the
     // iframe is gone, and neither may be laid out, restyled or measured
@@ -326,6 +327,18 @@ class View {
             [vertical ? 'max-height' : 'max-width']: `${columnWidth}px`,
             'margin': 'auto',
         })
+        // In quirks mode an auto-sized body can resolve descendant block-axis
+        // percentages against the iframe viewport; growing that viewport then
+        // grows the descendants again. An intrinsic body size breaks the loop.
+        if (doc.compatMode === 'BackCompat') {
+            const side = vertical ? 'width' : 'height'
+            this.#quirksBlockSize ??= {
+                side,
+                value: doc.body.style.getPropertyValue(side),
+                priority: doc.body.style.getPropertyPriority(side),
+            }
+            setStylesImportant(doc.body, { [side]: 'max-content' })
+        }
         this.setImageSize()
         this.expand()
     }
@@ -334,6 +347,11 @@ class View {
         this.#size = vertical ? height : width
 
         const doc = this.document
+        if (this.#quirksBlockSize) {
+            const { side, value, priority } = this.#quirksBlockSize
+            doc.body.style.setProperty(side, value, priority)
+            this.#quirksBlockSize = null
+        }
         setStylesImportant(doc.documentElement, {
             'box-sizing': 'border-box',
             'column-width': `${Math.trunc(columnWidth)}px`,
@@ -413,7 +431,23 @@ class View {
         } else {
             const side = this.#vertical ? 'width' : 'height'
             const otherSide = this.#vertical ? 'height' : 'width'
-            const contentSize = documentElement.getBoundingClientRect()[side]
+            const rootRect = documentElement.getBoundingClientRect()
+            let contentSize = rootRect[side]
+            if (this.#quirksBlockSize) {
+                // In quirks mode the root rectangle is at least the old iframe
+                // viewport, even after content shrinks. Measure the actual
+                // intrinsically-sized body and its content (including overflow)
+                // relative to the block-start edge instead.
+                const bodyRect = this.document.body.getBoundingClientRect()
+                const contentRect = this.#contentRange.getBoundingClientRect()
+                const rects = contentRect[side] > 0 ? [bodyRect, contentRect] : [bodyRect]
+                const rtlBlock = this.#vertical
+                    && this.document.defaultView.getComputedStyle(documentElement).writingMode === 'vertical-rl'
+                contentSize = Math.max(1, Math.ceil(Math.max(...rects.map(rect =>
+                    this.#vertical
+                        ? rtlBlock ? rootRect.right - rect.left : rect.right - rootRect.left
+                        : rect.bottom - rootRect.top))))
+            }
             const expandedSize = contentSize
             const { margin } = this.#layout
             const padding = this.#vertical ? `0 ${margin}px` : `${margin}px 0`
