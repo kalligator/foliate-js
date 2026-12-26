@@ -220,6 +220,7 @@ export class View extends HTMLElement {
     #searchResults = new Map()
     #searchDraw
     #searchDrawOptions
+    #mediaOverlayGeneration = 0
     #cursorAutohider = new CursorAutohider(this, () =>
         this.hasAttribute('autohide-cursor'))
     isFixedLayout = false
@@ -303,6 +304,7 @@ export class View extends HTMLElement {
         }
     }
     close() {
+        ++this.#mediaOverlayGeneration
         this.renderer?.destroy()
         this.renderer?.remove()
         this.#sectionProgress = null
@@ -611,13 +613,19 @@ export class View extends HTMLElement {
         }), granularity)
     }
     startMediaOverlay(href = null) {
-        if (typeof href === 'string') return this.#startMediaOverlayAt(href)
-        const { index } = this.renderer.getContents()[0]
-        return this.mediaOverlay.start(index)
+        const generation = ++this.#mediaOverlayGeneration
+        if (!this.mediaOverlay) return
+        if (typeof href === 'string') return this.#startMediaOverlayAt(href, generation)
+        const index = this.renderer.index ?? this.renderer.getContents()[0]?.index
+        if (index != null) return this.mediaOverlay.start(index)
+    }
+    stopMediaOverlay() {
+        ++this.#mediaOverlayGeneration
+        return this.mediaOverlay?.stop()
     }
     // EPUB href or a fragment in the current section. Resolve to the matched
     // SMIL text href (not a guarantee of playback), or null without falling through.
-    async #startMediaOverlayAt(href) {
+    async #startMediaOverlayAt(href, generation) {
         const { book, mediaOverlay } = this
         const contents = this.renderer.getContents()
         if (href.startsWith('#'))
@@ -628,14 +636,15 @@ export class View extends HTMLElement {
         if (!section?.mediaOverlay) return null
         const doc = contents.find(x => x.index === index)?.doc
             ?? await section.createDocument()
-        const target = anchor(doc)
+        const target = anchor?.(doc)
         // A path without a fragment resolves to 0. A missing ID resolves to null.
         if (target !== 0 && !target?.contains) return null
-        if (this.mediaOverlay !== mediaOverlay) return null
+        if (this.mediaOverlay !== mediaOverlay || generation !== this.#mediaOverlayGeneration) return null
 
         mediaOverlay.stop()
         let match = null
         await mediaOverlay.start(index, ({ text }) => {
+            if (generation !== this.#mediaOverlayGeneration) return false
             const clip = book.resolveHref(text)?.anchor(doc)
             if (!clip) return false
             // Match a timed element, a container, or a cue within a timed group.

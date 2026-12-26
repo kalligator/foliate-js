@@ -872,7 +872,11 @@ export class Paginator extends HTMLElement {
 
         const doc = e.target.ownerDocument || document
         const sel = doc.getSelection()
-        if (sel && sel.type === 'Range' && !sel.isCollapsed) return
+        if (sel && sel.rangeCount && !sel.isCollapsed) {
+            this.#touchState = null
+            this.#touchScrolled = false
+            return
+        }
 
         if (e.touches.length > 1) {
             if (this.#touchScrolled) e.preventDefault()
@@ -898,7 +902,11 @@ export class Paginator extends HTMLElement {
 
         const doc = e?.target?.ownerDocument || document
         const sel = doc.getSelection()
-        if (sel && sel.type === 'Range' && !sel.isCollapsed) return
+        if (sel && sel.rangeCount && !sel.isCollapsed) {
+            this.#touchState = null
+            this.#touchScrolled = false
+            return
+        }
 
         // XXX: Firefox seems to report scale as 1... sometimes...?
         // at this point I'm basically throwing `requestAnimationFrame` at
@@ -906,7 +914,8 @@ export class Paginator extends HTMLElement {
         const view = this.#view
         requestAnimationFrame(() => {
             if (view === this.#view && globalThis.visualViewport.scale === 1
-                && !this.hasAttribute('swipe-disabled') && this.#touchState === state)
+                && !this.hasAttribute('swipe-disabled') && this.#touchState === state
+                && !(doc.getSelection()?.rangeCount && !doc.getSelection().isCollapsed))
                 this.snap(state.vx, state.vy)
         })
     }
