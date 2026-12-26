@@ -791,6 +791,40 @@ class Resources {
     }
 }
 
+// Standalone SVG is an EPUB content document, but the reflowable
+// paginator requires an XHTML body. Keep the SVG itself inline, including
+// identifiers, links and text, rather than flattening it to a raster image.
+const wrapSpineSVG = svg => {
+    if (svg.documentElement?.namespaceURI !== 'http://www.w3.org/2000/svg'
+        || svg.documentElement.localName !== 'svg' || svg.querySelector('parsererror'))
+        throw new Error('Invalid standalone SVG content document')
+    const doc = document.implementation.createDocument(NS.XHTML, 'html')
+    const head = doc.createElementNS(NS.XHTML, 'head')
+    const body = doc.createElementNS(NS.XHTML, 'body')
+    doc.documentElement.append(head, body)
+    // Keep an XML stylesheet PI's CSS in the wrapper as a normal stylesheet.
+    for (const node of svg.childNodes) {
+        if (node.nodeType !== 7 || node.target !== 'xml-stylesheet') continue
+        const href = node.data.match(/(?:^|\s)href\s*=\s*(['"])(.*?)\1/i)?.[2]
+        const type = node.data.match(/(?:^|\s)type\s*=\s*(['"])(.*?)\1/i)?.[2]
+        if (href && (!type || type === MIME.CSS)) {
+            const link = doc.createElementNS(NS.XHTML, 'link')
+            link.setAttribute('rel', 'stylesheet')
+            link.setAttribute('href', href)
+            head.append(link)
+        }
+    }
+    body.append(doc.importNode(svg.documentElement, true))
+    return doc
+}
+
+const isSpineDocument = item =>
+    [MIME.XHTML, MIME.HTML, MIME.SVG].includes(item?.mediaType)
+// Preserve the renderer's existing browser-native raster image pages.
+const isSpineRenderable = item => isSpineDocument(item)
+    || ['image/jpeg', 'image/png', 'image/gif', 'image/webp',
+        'image/bmp', 'image/avif'].includes(item?.mediaType)
+
 class Loader {
     #cache = new Map()
     #children = new Map()
@@ -870,6 +904,33 @@ class Loader {
         // NOTE: this can be replaced with `Promise.try()`
         const tryLoadBlob = Promise.resolve().then(() => this.loadBlob(href))
         return this.createURL(href, tryLoadBlob, mediaType, parent)
+    }
+    async loadSection(item, wrapSVG = false) {
+        if (!isSpineRenderable(item))
+            throw new Error(`Unsupported EPUB content document: ${item?.mediaType}`)
+        if (!wrapSVG) {
+            const url = await this.loadItem(item)
+            if (!url) throw new Error('Missing EPUB content document')
+            return url
+        }
+        // Separate cache entry: the same SVG may also be used as an image.
+        const key = `\0spine:${item.href}`
+        if (this.#cache.has(key)) return this.ref(key)
+        try {
+            const url = await this.loadItem(item, [key])
+            if (!url) throw new Error('Missing SVG content document')
+            const svg = new DOMParser().parseFromString(await (await fetch(url)).text(), MIME.SVG)
+            const doc = wrapSpineSVG(svg)
+            return await this.createURL(key, new XMLSerializer().serializeToString(doc), MIME.XHTML)
+        } catch (e) {
+            const children = this.#children.get(key)
+            if (children) while (children.length) this.unref(children.pop())
+            this.#children.delete(key)
+            throw e
+        }
+    }
+    unloadSection(item, wrapSVG = false) {
+        this.unref(wrapSVG ? `\0spine:${item.href}` : item?.href)
     }
     async loadHref(href, base, parents = []) {
         if (isExternal(href)) return href
@@ -1074,11 +1135,18 @@ ${doc.querySelector('parsererror').innerText}`)
                 console.warn(`Could not find item with ID "${idref}" in manifest`)
                 return null
             }
+            const unsupported = !isSpineRenderable(item)
+            const wrapSVG = () => item.mediaType === MIME.SVG
+                && this.rendition?.layout !== 'pre-paginated'
             return {
                 id: item.href,
-                load: () => this.#loader.loadItem(item),
-                unload: () => this.#loader.unloadItem(item),
-                createDocument: () => this.loadDocument(item),
+                unsupported,
+                load: () => this.#loader.loadSection(item, wrapSVG()),
+                unload: () => this.#loader.unloadSection(item, wrapSVG()),
+                createDocument: !isSpineDocument(item) ? undefined : async () => {
+                    const doc = await this.loadDocument(item)
+                    return wrapSVG() ? wrapSpineSVG(doc) : doc
+                },
                 size: this.getSize(item.href),
                 cfi: this.resources.cfis[index],
                 linear,

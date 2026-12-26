@@ -330,7 +330,7 @@ export class View extends HTMLElement {
     goToTextStart() {
         return this.goTo(this.book.landmarks
             ?.find(m => m.type?.includes('bodymatter') || m.type?.includes('text'))
-            ?.href ?? this.book.sections.findIndex(s => s.linear !== 'no'))
+            ?.href ?? this.book.sections.findIndex(s => s.linear !== 'no' && !s.unsupported))
     }
     async init({ lastLocation, showTextStart }) {
         const resolved = lastLocation ? this.resolveNavigation(lastLocation) : null
@@ -489,7 +489,7 @@ export class View extends HTMLElement {
     async goTo(target) {
         const resolved = this.resolveNavigation(target)
         try {
-            await this.renderer.goTo(resolved)
+            if (await this.renderer.goTo(resolved) === false) return
             this.history.pushState(target)
             return resolved
         } catch(e) {

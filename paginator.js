@@ -1029,7 +1029,10 @@ export class Paginator extends HTMLElement {
     async #display(promise) {
         const { index, src, anchor, onLoad, select } = await promise
         // section failed to load; stay in the current one
-        if (index == null) return this.#leaveBlankPage()
+        if (index == null) {
+            await this.#leaveBlankPage()
+            return false
+        }
         this.#index = index
         const hasFocus = this.#view?.document?.hasFocus()
         if (src) {
@@ -1057,6 +1060,7 @@ export class Paginator extends HTMLElement {
         await this.scrollToAnchor((typeof anchor === 'function'
             ? anchor(this.#view.document) : anchor) ?? 0, select)
         if (hasFocus) this.focusView()
+        return true
     }
     // turning past the edge of a section scrolls to a blank page first
     async #leaveBlankPage() {
@@ -1070,7 +1074,7 @@ export class Paginator extends HTMLElement {
     }
     async #goTo({ index, anchor, select}) {
         if (!this.#canGoToIndex(index)) return
-        if (index === this.#index) await this.#display({ index, anchor, select })
+        if (index === this.#index) return this.#display({ index, anchor, select })
         else {
             const oldIndex = this.#index
             const onLoad = detail => {
@@ -1078,7 +1082,7 @@ export class Paginator extends HTMLElement {
                 this.setStyles(this.#styles)
                 this.dispatchEvent(new CustomEvent('load', { detail }))
             }
-            await this.#display(Promise.resolve(this.sections[index].load())
+            return this.#display(Promise.resolve().then(() => this.sections[index].load())
                 .then(src => ({ index, src, anchor, onLoad, select }))
                 .catch(e => {
                     console.warn(e)
@@ -1141,7 +1145,7 @@ export class Paginator extends HTMLElement {
     }
     #adjacentIndex(dir) {
         for (let index = this.#index + dir; this.#canGoToIndex(index); index += dir)
-            if (this.sections[index]?.linear !== 'no') return index
+            if (this.sections[index]?.linear !== 'no' && !this.sections[index].unsupported) return index
     }
     async #turnPage(dir, distance) {
         if (this.#locked) return
@@ -1174,11 +1178,11 @@ export class Paginator extends HTMLElement {
         return this.goTo({ index: this.#adjacentIndex(1) })
     }
     firstSection() {
-        const index = this.sections.findIndex(section => section.linear !== 'no')
+        const index = this.sections.findIndex(section => section.linear !== 'no' && !section.unsupported)
         return this.goTo({ index })
     }
     lastSection() {
-        const index = this.sections.findLastIndex(section => section.linear !== 'no')
+        const index = this.sections.findLastIndex(section => section.linear !== 'no' && !section.unsupported)
         return this.goTo({ index })
     }
     getContents() {
@@ -1216,7 +1220,7 @@ export class Paginator extends HTMLElement {
     }
     destroy() {
         this.#observer.unobserve(this)
-        this.#view.destroy()
+        this.#view?.destroy()
         this.#view = null
         this.sections[this.#index]?.unload?.()
         this.#mediaQuery.removeEventListener('change', this.#mediaQueryListener)

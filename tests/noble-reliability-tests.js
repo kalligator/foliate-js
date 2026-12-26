@@ -95,5 +95,57 @@ await test('uppercase comic extensions', async()=>{
     const book=makeComicBook({entries:[{filename:'001.JPG'},{filename:'002.Png'},{filename:'note.txt'}],loadBlob:async()=>new Blob(),getSize:()=>3},{name:'case.cbz'})
     assert(book.sections.length===2 && book.sections[0].id==='001.JPG' && book.sections[1].id==='002.Png','case-sensitive comic names')
 })
+const spineBook = async (fixed = false) => {
+    const { EPUB } = await import('../epub.js')
+    const files = {
+        'META-INF/container.xml': '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="package.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
+        'package.opf': `<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">urn:synthetic:spine</dc:identifier><dc:title>Spine test</dc:title><dc:language>en</dc:language>${fixed ? '<meta property="rendition:layout">pre-paginated</meta><meta property="rendition:spread">none</meta>' : ''}</metadata><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/><item id="svg" href="picture.svg" media-type="image/svg+xml"/><item id="xml" href="bad.xml" media-type="application/x-dtbook+xml"/><item id="b" href="b.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/><itemref idref="svg"/><itemref idref="xml"/><itemref idref="b"/></spine></package>`,
+        'a.xhtml': '<html xmlns="http://www.w3.org/1999/xhtml"><head><meta name="viewport" content="width=500,height=700"/></head><body><p>First</p><img src="picture.svg" alt="same asset"/></body></html>',
+        'picture.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100"><a href="b.xhtml"><rect id="square" width="100" height="100" fill="green"/></a><text x="10" y="20">SVG text</text></svg>',
+        'bad.xml': '<dtbook>Unsupported content</dtbook>',
+        'b.xhtml': '<html xmlns="http://www.w3.org/1999/xhtml"><head><meta name="viewport" content="width=500,height=700"/></head><body><p>Last</p></body></html>',
+    }
+    return new EPUB({
+        loadText: path => files[path],
+        loadBlob: path => new Blob([files[path]]),
+        getSize: path => files[path]?.length ?? 0,
+    }).init()
+}
+await test('standalone reflow SVG and unsupported spine stay navigable', async () => {
+    const book = await spineBook()
+    const view = document.body.appendChild(document.createElement('foliate-view'))
+    view.style.cssText = 'display:block;width:700px;height:500px'
+    const bounded = p => Promise.race([p, wait(2000).then(() => { throw new Error('section navigation stalled') })])
+    try {
+        await view.open(book)
+        await bounded(view.goTo(0))
+        const image = view.renderer.getContents()[0].doc.querySelector('img')
+        const imageDoc = new DOMParser().parseFromString(await (await fetch(image.src)).text(), 'image/svg+xml')
+        assert(imageDoc.documentElement.localName === 'svg', 'image resource was incorrectly wrapped')
+        await bounded(view.goTo(1))
+        const contents = () => view.renderer.getContents()[0]
+        const doc = contents().doc
+        assert(contents().index === 1 && doc.body && doc.querySelector('#square').getBoundingClientRect().width > 0, 'standalone SVG missing')
+        assert(doc.querySelector('a').getAttribute('href') === 'b.xhtml', 'SVG link changed')
+        assert((await book.sections[1].createDocument()).querySelector('body svg #square'), 'search document structure differs')
+        await bounded(view.goTo(2))
+        assert(contents().index === 1 && contents().doc === doc, 'unsupported document replaced valid view')
+        await bounded(view.renderer.nextSection())
+        assert(contents().index === 3 && contents().doc.body.textContent.includes('Last'), 'could not proceed past unsupported spine item')
+        await bounded(view.renderer.prevSection())
+        assert(contents().index === 1 && contents().doc.querySelector('#square'), 'SVG reload failed')
+        await bounded(view.goTo(0))
+        assert(contents().doc.querySelector('img').getBoundingClientRect().width > 0, 'asset reload failed')
+    } finally { view.close(); view.remove(); book.destroy() }
+})
+await test('fixed-layout standalone SVG retains its viewport root', async () => {
+    const book = await spineBook(true)
+    try {
+        const url = await book.sections[1].load()
+        const doc = new DOMParser().parseFromString(await (await fetch(url)).text(), 'image/svg+xml')
+        assert(doc.documentElement.localName === 'svg' && doc.documentElement.getAttribute('viewBox') === '0 0 100 100', 'fixed layout SVG was changed')
+        book.sections[1].unload()
+    } finally { book.destroy() }
+})
 urls.forEach(URL.revokeObjectURL)
 console.log('RELIABILITY_COMPLETE')
