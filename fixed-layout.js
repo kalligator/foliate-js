@@ -330,7 +330,12 @@ export class FixedLayout extends HTMLElement {
         const s = this.rtl ? this.#goRight() : this.#goLeft()
         if (!s) return this.goToSpread(this.#index - 1, this.rtl ? 'left' : 'right', 'page')
     }
-    nextSection() { return this.next() }
+    nextSection() {
+        // Narration consumes individual source pages, even if a spread
+        // shows two at once. Do not skip its already visible second page.
+        const index = this.index + 1
+        if (index >= 0 && index < this.book.sections.length) return this.goTo({ index })
+    }
     getContents() {
         return [this.#left, this.#right, this.#center]
             .filter(frame => frame?.iframe && !frame.blank)
