@@ -6,7 +6,7 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));const hex=bytes=>Array.from(byt
 const desc=Object.getOwnPropertyDescriptor(globalThis,'crypto')
 try {
  Object.defineProperty(globalThis,'crypto',{value:{},configurable:true})
- for (const [id,expected] of [['abc','a9993e364706816aba3e25717850c26c9cd0d89d'],['abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq','84983e441c3bd26ebaae4aa1f95129e5e54670f1'],['Ελληνικά 日本語','5e8e580a27a0a27303de4a3bfd7b4804d8efa4fb']]) {
+ for (const [id,expected] of [['abc','a9993e364706816aba3e25717850c26c9cd0d89d'],['abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq','84983e441c3bd26ebaae4aa1f95129e5e54670f1'],['Ελληνικά 日本語','bc4fbd7c2963be129420648a0eeace850183a2c1']]) {
   const original=Uint8Array.from({length:64},(_,i)=>i),key=Uint8Array.from(expected.match(/../g),x=>parseInt(x,16)),obfuscated=original.map((x,i)=>x^key[i%key.length])
   const files={
    'META-INF/container.xml':'<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="EPUB/book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',

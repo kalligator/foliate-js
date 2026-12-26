@@ -617,7 +617,7 @@ export class View extends HTMLElement {
         if (!this.mediaOverlay) return
         if (typeof href === 'string') return this.#startMediaOverlayAt(href, generation)
         const index = this.renderer.index ?? this.renderer.getContents()[0]?.index
-        if (index != null) return this.mediaOverlay.start(index)
+        if (index != null) return this.mediaOverlay.start(index, () => generation === this.#mediaOverlayGeneration)
     }
     stopMediaOverlay() {
         ++this.#mediaOverlayGeneration
@@ -652,7 +652,7 @@ export class View extends HTMLElement {
             match = text
             return true
         })
-        return match
+        return generation === this.#mediaOverlayGeneration ? match : null
     }
 }
 

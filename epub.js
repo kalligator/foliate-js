@@ -530,7 +530,7 @@ class MediaOverlay extends EventTarget {
         if (!href) return
 
         const { mediaOverlay } = section
-        if (!mediaOverlay) return this.start(sectionIndex + 1)
+        if (!mediaOverlay) return this.start(sectionIndex + 1, filter)
         this.#sectionIndex = sectionIndex
         await this.#loadSMIL(mediaOverlay)
 
