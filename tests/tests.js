@@ -14,3 +14,5 @@ import './noble-pdf-extra-tests.js'
 import './paginator-swipe-tests.js'
 import './paginator-animation-tests.js'
 import './noble-input-tests.js'
+
+import './noble-fixed-overlay-tests.js'

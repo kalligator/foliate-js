@@ -405,7 +405,7 @@ export class View extends HTMLElement {
                 this.#emit('draw-annotation', { draw, annotation, doc, range })
             }
         }
-        const label = this.#tocProgress.getProgress(index)?.label ?? ''
+        const label = this.#tocProgress?.getProgress(index)?.label ?? ''
         return { index, label }
     }
     deleteAnnotation(annotation) {
@@ -573,7 +573,7 @@ export class View extends HTMLElement {
                 this.#searchResults.set(result.index, list)
                 for (const item of list) this.addAnnotation(item)
                 yield {
-                    label: this.#tocProgress.getProgress(result.index)?.label ?? '',
+                    label: this.#tocProgress?.getProgress(result.index)?.label ?? '',
                     subitems: result.subitems,
                 }
             }
@@ -595,8 +595,8 @@ export class View extends HTMLElement {
     }
     getCurrentContents() {
         const contents = this.renderer.getContents()
-        return contents.find(x => x.index === this.lastLocation
-            ?.section?.current) ?? contents[0]
+        return contents.find(x => x.index === (this.renderer.index ?? this.lastLocation
+            ?.section?.current)) ?? contents[0]
     }
     async initTTS(granularity = 'word', highlight) {
         const contents = this.renderer.getContents()
