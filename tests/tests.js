@@ -22,3 +22,5 @@ import './noble-embedder-api-tests.js'
 import './noble-comic-spread-tests.js'
 
 import './noble-mobi-native-tests.js'
+
+import './noble-srcset-tests.js'

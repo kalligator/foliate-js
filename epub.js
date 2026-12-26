@@ -123,7 +123,7 @@ const resolvePlainURL = (url, relativeTo) => {
 // delimiters already preserved by decodeURI. Decode only these path escapes
 // once, at the archive I/O boundary, never encoded separators or traversal.
 const decodeURIPath = path => decodeURI(path.replace(/%25/gi, '%2525'))
-    .replace(/%3f/gi, '%3F')
+    .replace(/%3f/gi, '%3F').replace(/%2c/gi, ',')
 const decodeArchivePath = path => path.replace(/%(23|25|3f)/gi,
     (_, code) => String.fromCharCode(parseInt(code, 16)))
 const encodeArchivePath = path => path.replace(/[#%?]/g, encodeURIComponent)
