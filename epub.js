@@ -452,6 +452,7 @@ class MediaOverlay extends EventTarget {
     #state = 'stopped'
     #generation = 0
     #ready = false
+    #previousRequest = 0
     constructor(book, loadXML) {
         super()
         this.book = book
@@ -644,21 +645,56 @@ class MediaOverlay extends EventTarget {
         }
     }
     stop() { this.#finish() }
+    async #previousSection() {
+        const generation = this.#generation
+        const request = ++this.#previousRequest
+        const sectionIndex = this.#sectionIndex
+        const activeItem = this.#activeItem
+        const current = () => generation === this.#generation
+            && request === this.#previousRequest && sectionIndex === this.#sectionIndex
+            && activeItem === this.#activeItem
+        try {
+            // Search without changing the current playback cursor. At the
+            // first *timed* cue (not necessarily spine item zero) Previous
+            // must leave the existing player and pause/resume state intact.
+            for (let index = sectionIndex - 1; index >= 0; index--) {
+                const { id, mediaOverlay } = this.book.sections[index]
+                if (!mediaOverlay) continue
+                const entries = this.#lastMediaOverlayItem === mediaOverlay
+                    ? this.#entries : await this.#readSMIL(mediaOverlay)
+                if (!current()) return
+                for (let audioIndex = entries.length - 1; audioIndex >= 0; audioIndex--) {
+                    const { items } = entries[audioIndex]
+                    for (let itemIndex = items.length - 1; itemIndex >= 0; itemIndex--) {
+                        if (items[itemIndex].text.split('#')[0] !== id) continue
+                        const nextGeneration = ++this.#generation
+                        this.#stop()
+                        this.#entries = entries
+                        this.#lastMediaOverlayItem = mediaOverlay
+                        this.#sectionIndex = index
+                        if (this.#state === 'stopped') this.#setState('playing')
+                        return this.#run(this.#play(audioIndex, itemIndex, nextGeneration),
+                            nextGeneration)
+                    }
+                }
+            }
+            if (current()) this.#setState(this.#state)
+        } catch (e) {
+            if (current()) this.#error(e)
+        }
+    }
     prev() {
         if (!this.#activeItem
             || (!this.#itemIndex && !this.#audioIndex && !this.#sectionIndex))
             return this.#setState(this.#state)
+        if (!this.#itemIndex && !this.#audioIndex)
+            return this.#previousSection()
         const generation = ++this.#generation
         if (this.#state === 'stopped') this.#setState('playing')
         if (this.#itemIndex > 0)
             return this.#run(this.#play(this.#audioIndex, this.#itemIndex - 1, generation), generation)
-        if (this.#audioIndex > 0)
-            return this.#run(this.#play(this.#audioIndex - 1,
-                this.#entries[this.#audioIndex - 1].items.length - 1, generation), generation)
-        if (this.#sectionIndex > 0) {
-            this.#stop()
-            return this.#run(this.#start(this.#sectionIndex - 1, () => true, generation, true), generation)
-        }
+        return this.#run(this.#play(this.#audioIndex - 1,
+            this.#entries[this.#audioIndex - 1].items.length - 1, generation), generation)
     }
     next() {
         if (!this.#activeItem) return this.#setState(this.#state)
