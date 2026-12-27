@@ -30,7 +30,7 @@ const getViewport = (doc, viewport) => {
 }
 
 export class FixedLayout extends HTMLElement {
-    static observedAttributes = ['zoom', 'max-column-count', 'spread', 'odd-pages']
+    static observedAttributes = ['zoom', 'fit-zoom', 'max-column-count', 'spread', 'odd-pages']
     #root = this.attachShadow({ mode: 'closed' })
     #observer = new ResizeObserver(() => this.#render())
     #spreads
@@ -45,6 +45,7 @@ export class FixedLayout extends HTMLElement {
     #center
     #side
     #zoom
+    #fitZoom = 1
     #gen = 0
     #pinchScale = globalThis.visualViewport?.scale ?? 1
     #pinchTimer = null
@@ -86,6 +87,15 @@ export class FixedLayout extends HTMLElement {
                     ? parseFloat(value) : value
                 this.#render()
                 break
+            case 'fit-zoom': {
+                const ratio = parseFloat(value)
+                const zoom = Number.isFinite(ratio) ? Math.min(4, Math.max(0.2, ratio)) : 1
+                if (zoom !== this.#fitZoom) {
+                    this.#fitZoom = zoom
+                    this.#render()
+                }
+                break
+            }
             case 'max-column-count':
                 this.#render()
                 break
@@ -171,9 +181,7 @@ export class FixedLayout extends HTMLElement {
         const blankWidth = left.width ?? right.width ?? 0
         const blankHeight = left.height ?? right.height ?? 0
 
-        const scale = typeof this.#zoom === 'number' && !isNaN(this.#zoom)
-            ? this.#zoom
-            : (this.#zoom === 'fit-width'
+        const fitScale = (this.#zoom === 'fit-width'
                 ? (portrait || this.#center
                     ? width / (target.width ?? blankWidth)
                     : width / ((left.width ?? blankWidth) + (right.width ?? blankWidth)))
@@ -187,6 +195,10 @@ export class FixedLayout extends HTMLElement {
                             left.height ?? blankHeight,
                             right.height ?? blankHeight)))
             ) || 1
+        // The fit ratio is independent from explicit numeric zoom, making it
+        // usable when the embedding reader changes its WebView zoom/viewport.
+        const scale = typeof this.#zoom === 'number' && !isNaN(this.#zoom)
+            ? this.#zoom : fitScale * this.#fitZoom
 
         const transform = async frame => {
             let { element, iframe, overlayer, width, height, blank, onZoom } = frame

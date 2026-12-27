@@ -41,6 +41,10 @@ view.renderer.setAttribute('zoom','0.73');await wait(650)
 const fraction=m();pinch(2);await wait(650);const boosted=m()
 check(near(boosted.width,fraction.width*2,2)&&near(boosted.height,fraction.height*2,2),'fractional layout pinch density',boosted)
 check(near(fraction.cssW,boosted.cssW)&&near(fraction.cssH,boosted.cssH)&&near(fraction.range,boosted.range)&&fraction.text===boosted.text,'fractional layout geometry remains stable',boosted)
+pinch(1);await wait(850);view.renderer.setAttribute('zoom','8');await wait(1000)
+const large=m();check(large.width*large.height<=16777216&&large.width<=8192&&large.height<=8192,'large native PDF base raster bounded',large)
+check(large.cssW>large.width&&large.cssH>large.height&&large.range>fraction.range&&large.text===fraction.text,'large zoom retains logical layer and readable text while capping raster',large)
+view.renderer.setAttribute('zoom','0.73');await wait(650);{const restored=m();check(near(restored.width,fraction.width,2)&&near(restored.height,fraction.height,2)&&near(restored.cssW,fraction.cssW)&&near(restored.range,fraction.range),'normal fractional zoom restored after base cap',restored)}
 pinch(3);view.close();view.remove();const afterClose=calls
 pinch(2);await wait(400);check(calls===afterClose,'queued pinch cancelled and listener disconnected on close',calls-afterClose)
 console.log('PINCH_COMPLETE '+pass+' '+fail)

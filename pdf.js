@@ -35,9 +35,12 @@ const render = async (page, doc, zoom) => {
     // Pinch changes visual zoom without reflowing the fixed-layout page.
     // Increase only raster resolution, not the logical text/annotation layer.
     const pinch = Math.max(1, globalThis.visualViewport?.scale || 1)
-    const boost = Math.max(1, Math.min(pinch,
+    // A real fixed reader zoom can itself exceed this raster budget on a
+    // high-DPI display. Cap raster only, leaving the logical page and text
+    // viewport at the requested zoom even when the boost must be below one.
+    const boost = Math.min(pinch,
         Math.sqrt(16777216 / Math.max(1, viewport.width * viewport.height)),
-        8192 / Math.max(1, viewport.width, viewport.height)))
+        8192 / Math.max(1, viewport.width, viewport.height))
     const rasterViewport = boost === 1 ? viewport : page.getViewport({ scale: scale * boost })
 
     // the canvas must be in the `PDFDocument`'s `ownerDocument`

@@ -1,0 +1,4 @@
+<!doctype html><meta charset="utf-8"><script type="module">
+let pass=0,fail=0;const orig=console.assert;console.assert=(v,...a)=>{if(v)pass++;else{fail++;orig(v,...a)}};
+try {await import('./noble-fixed-fitzoom-tests.js');console.log('FIXED_FIT_ZOOM_COMPLETE',pass,fail)} catch(e){console.error(e.message,e.stack);console.log('FIXED_FIT_ZOOM_COMPLETE',pass,fail+1)}
+</script>
