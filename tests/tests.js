@@ -28,3 +28,5 @@ import './noble-srcset-tests.js'
 import "./noble-scrolled-image-tests.js"
 
 import "./noble-scrolled-direction-tests.js"
+
+import "./noble-namespace-image-tests.js"

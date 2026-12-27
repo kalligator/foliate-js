@@ -384,6 +384,9 @@ class View {
         const vertical = this.#vertical
         const doc = this.document
         for (const el of doc.body.querySelectorAll('img, svg, video')) {
+            // Malformed XHTML can contain namespace-less elements matched by
+            // tag name, but generic XML elements have no inline CSS API.
+            if (!el.style) continue
             // preserve max size if they are already set
             const { maxHeight, maxWidth } = doc.defaultView.getComputedStyle(el)
             setStylesImportant(el, {
