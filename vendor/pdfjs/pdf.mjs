@@ -14312,6 +14312,8 @@ class TextLayer {
     if (!ctx) {
       const canvas = document.createElement("canvas");
       canvas.className = "hiddenCanvasElement";
+      canvas.style.letterSpacing = "normal";
+      canvas.style.wordSpacing = "normal";
       canvas.lang = lang;
       document.body.append(canvas);
       ctx = canvas.getContext("2d", {
