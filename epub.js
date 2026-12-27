@@ -580,35 +580,46 @@ class MediaOverlay extends EventTarget {
             else audio.play().catch(onPlayError)
         }, { once: true })
     }
-    start(sectionIndex, filter = () => true) {
+    start(sectionIndex, filter, { skipEmpty = filter == null } = {}) {
         const generation = ++this.#generation
         this.#stop()
         this.#setState(this.#state === 'paused' ? 'paused' : 'playing')
-        return this.#run(this.#start(sectionIndex, filter, generation), generation)
+        return this.#run(this.#start(sectionIndex, filter ?? (() => true),
+            generation, false, skipEmpty), generation)
     }
-    async #start(sectionIndex, filter, generation, reverse = false) {
-        if (generation !== this.#generation) return
-        const section = this.book.sections[sectionIndex]
-        const href = section?.id
-        if (!href) { this.#finish(); return }
-
-        const { mediaOverlay } = section
-        if (!mediaOverlay) return this.#start(sectionIndex + (reverse ? -1 : 1), filter, generation, reverse)
-        if (!await this.#loadSMIL(mediaOverlay, generation)
-            || generation !== this.#generation) return
-        this.#sectionIndex = sectionIndex
-
-        for (let i = 0; i < this.#entries.length; i++) {
-            const audioIndex = reverse ? this.#entries.length - 1 - i : i
-            const { items } = this.#entries[audioIndex]
-            for (let j = 0; j < items.length; j++) {
-                const itemIndex = reverse ? items.length - 1 - j : j
-                const item = items[itemIndex]
-                if (item.text.split('#')[0] === href && filter(item, itemIndex, items))
-                    return this.#play(audioIndex, itemIndex, generation)
+    async #start(sectionIndex, filter, generation, reverse = false, skipEmpty = true) {
+        const step = reverse ? -1 : 1
+        // Some spine items have no overlay, an empty SMIL, or no cue for
+        // this document. Sequential playback can skip them; a targeted
+        // selection must never fall through to a different document.
+        for (; generation === this.#generation; sectionIndex += step) {
+            const section = this.book.sections[sectionIndex]
+            const href = section?.id
+            if (!href) break
+            const { mediaOverlay } = section
+            if (!mediaOverlay) {
+                if (skipEmpty) continue
+                break
             }
+            if (!await this.#loadSMIL(mediaOverlay, generation)
+                || generation !== this.#generation) return
+            let hasSectionCue = false
+            for (let i = 0; i < this.#entries.length; i++) {
+                const audioIndex = reverse ? this.#entries.length - 1 - i : i
+                const { items } = this.#entries[audioIndex]
+                for (let j = 0; j < items.length; j++) {
+                    const itemIndex = reverse ? items.length - 1 - j : j
+                    const item = items[itemIndex]
+                    if (item.text.split('#')[0] !== href) continue
+                    hasSectionCue = true
+                    if (!filter(item, itemIndex, items)) continue
+                    this.#sectionIndex = sectionIndex
+                    return this.#play(audioIndex, itemIndex, generation)
+                }
+            }
+            if (!skipEmpty || hasSectionCue) break
         }
-        this.#finish()
+        if (generation === this.#generation) this.#finish()
     }
     pause() {
         if (this.#state === 'stopped') return this.#setState('stopped')
