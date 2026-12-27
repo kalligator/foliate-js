@@ -34,13 +34,17 @@ const makeZipLoader = async file => {
     configure({ useWebWorkers: false })
     const reader = new ZipReader(new BlobReader(file))
     const entries = await reader.getEntries()
-    const map = new Map(entries.map(entry => [entry.filename, entry]))
+    const map = new Map(), duplicates = new Set()
+    for (const entry of entries) {
+        if (map.has(entry.filename)) duplicates.add(entry.filename)
+        map.set(entry.filename, entry)
+    }
     const load = f => (name, ...args) =>
         map.has(name) ? f(map.get(name), ...args) : null
     const loadText = load(entry => entry.getData(new TextWriter()))
     const loadBlob = load((entry, type) => entry.getData(new BlobWriter(type)))
     const getSize = name => map.get(name)?.uncompressedSize ?? 0
-    return { entries, loadText, loadBlob, getSize }
+    return { entries, loadText, loadBlob, getSize, hasFile: name => map.has(name) && !duplicates.has(name) }
 }
 
 const getFileEntries = async entry => entry.isFile ? entry
@@ -55,15 +59,19 @@ const makeDirectoryLoader = async entry => {
         entries.map(entry => new Promise((resolve, reject) =>
             entry.file(file => resolve([file, entry.fullPath]),
                 error => reject(error)))))
-    const map = new Map(files.map(([file, path]) =>
-        [path.replace(entry.fullPath + '/', ''), file]))
+    const map = new Map(), duplicates = new Set()
+    for (const [file, path] of files) {
+        const name = path.replace(entry.fullPath + '/', '')
+        if (map.has(name)) duplicates.add(name)
+        map.set(name, file)
+    }
     const decoder = new TextDecoder()
     const decode = x => x ? decoder.decode(x) : null
     const getBuffer = name => map.get(name)?.arrayBuffer() ?? null
     const loadText = async name => decode(await getBuffer(name))
     const loadBlob = name => map.get(name)
     const getSize = name => map.get(name)?.size ?? 0
-    return { loadText, loadBlob, getSize }
+    return { loadText, loadBlob, getSize, hasFile: name => map.has(name) && !duplicates.has(name) }
 }
 
 export class ResponseError extends Error {}

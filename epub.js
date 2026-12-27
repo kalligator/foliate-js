@@ -843,14 +843,53 @@ const isSpineRenderable = item => isSpineDocument(item)
     || ['image/jpeg', 'image/png', 'image/gif', 'image/webp',
         'image/bmp', 'image/avif'].includes(item?.mediaType)
 
+// Be tolerant of omitted manifest entries only for known raster image
+// references backed by an exact file in the user's archive/directory.
+// The regular manifest path (and all script/document loading) is unchanged.
+const unlistedRasterTypes = new Map([
+    ['png', 'image/png'], ['jpg', 'image/jpeg'], ['jpeg', 'image/jpeg'],
+    ['gif', 'image/gif'], ['webp', 'image/webp'],
+])
+const unlistedRasterType = path => unlistedRasterTypes.get(path.split('.').at(-1)?.toLowerCase())
+
+const isSafeUnlistedPath = (href, base, path) => {
+    if (typeof href !== 'string' || typeof path !== 'string' || typeof base !== 'string'
+        || href !== href.trim()
+        || /^[\/]/.test(href) || /[:\\?#\x00-\x1f\x7f]/.test(href)
+        || /%(?:2e|2f|5c|00|3a|23|3f|25)/i.test(href)
+        || /[:\\?#\x00-\x1f\x7f]/.test(path)
+        || path.split('/').some(s => !s || s === '.' || s === '..')) return false
+    // A normal ../Images reference may stay inside the archive; reject
+    // upward paths beyond its root before URL resolution clamps them.
+    let depth = base.split('/').length - 1
+    for (const part of href.split('/')) {
+        if (part === '..') { if (--depth < 0) return false }
+        else if (part && part !== '.') depth++
+    }
+    return true
+}
+const matchesRasterSignature = async (blob, type) => {
+    if (!(blob instanceof Blob) || !blob.size) return false
+    const bytes = new Uint8Array(await blob.slice(0, 12).arrayBuffer())
+    const matches = (at, signature) => signature.every((v, i) => bytes[at + i] === v)
+    if (type === 'image/png') return matches(0, [137, 80, 78, 71, 13, 10, 26, 10])
+    if (type === 'image/jpeg') return matches(0, [255, 216, 255])
+    if (type === 'image/gif') return matches(0, [71, 73, 70, 56, 55, 97])
+        || matches(0, [71, 73, 70, 56, 57, 97])
+    if (type === 'image/webp') return matches(0, [82, 73, 70, 70])
+        && matches(8, [87, 69, 66, 80])
+    return false
+}
+
 class Loader {
     #cache = new Map()
     #children = new Map()
     #refCount = new Map()
     eventTarget = new EventTarget()
-    constructor({ loadText, loadBlob, resources }) {
+    constructor({ loadText, loadBlob, hasFile, resources }) {
         this.loadText = loadText
         this.loadBlob = loadBlob
+        this.hasFile = hasFile
         this.manifest = resources.manifest
         this.assets = resources.manifest
         // needed only when replacing in (X)HTML w/o parsing (see below)
@@ -950,12 +989,24 @@ class Loader {
     unloadSection(item, wrapSVG = false) {
         this.unref(wrapSVG ? `\0spine:${item.href}` : item?.href)
     }
-    async loadHref(href, base, parents = []) {
+    async loadHref(href, base, parents = [], allowUnlistedImage = false) {
         if (isExternal(href)) return href
         const path = resolveURL(href, base)
         const item = this.manifest.find(item => item.href === path)
-        if (!item) return href
-        return this.loadItem(item, parents.concat(base))
+        if (item) return this.loadItem(item, parents.concat(base))
+        if (!allowUnlistedImage || !this.hasFile || !isSafeUnlistedPath(href, base, path))
+            return href
+        const type = unlistedRasterType(path)
+        if (!type || !this.hasFile(path)) return href
+        const event = new CustomEvent('load', { detail: { type, isScript: false, allow: true } })
+        this.eventTarget.dispatchEvent(event)
+        if (!await event.detail.allow) return href
+        if (this.#cache.has(path)) return this.ref(path, base)
+        try {
+            const blob = await this.loadBlob(path)
+            if (await matchesRasterSignature(blob, type)) return this.createURL(path, blob, type, base)
+        } catch (e) { console.warn(e) }
+        return href
     }
     async loadReplaced(item, parents = []) {
         const { href, mediaType } = item
@@ -1005,11 +1056,11 @@ class Loader {
                 }
             }
             // replace hrefs (excluding anchors)
-            const replace = async (el, attr) => el.setAttribute(attr,
-                await this.loadHref(el.getAttribute(attr), href, parents))
+            const replace = async (el, attr, allowUnlistedImage = false) => el.setAttribute(attr,
+                await this.loadHref(el.getAttribute(attr), href, parents, allowUnlistedImage))
             for (const el of doc.querySelectorAll('link[href]')) await replace(el, 'href')
-            for (const el of doc.querySelectorAll('[src]')) await replace(el, 'src')
-            for (const el of doc.querySelectorAll('[poster]')) await replace(el, 'poster')
+            for (const el of doc.querySelectorAll('[src]')) await replace(el, 'src', el.localName === 'img')
+            for (const el of doc.querySelectorAll('[poster]')) await replace(el, 'poster', el.localName === 'video')
             for (const el of doc.querySelectorAll('object[data]')) await replace(el, 'data')
             for (const el of doc.querySelectorAll('[*|href]:not([href]):not(a)'))
                 el.setAttributeNS(NS.XLINK, 'href', await this.loadHref(
@@ -1017,7 +1068,7 @@ class Loader {
             for (const el of doc.querySelectorAll('[srcset]'))
                 el.setAttribute('srcset', await replaceSeries(el.getAttribute('srcset'),
                     /(\s*)(.+?)\s*((?:\s[\d.]+[wx])+\s*(?:,|$)|,\s+|$)/g,
-                    (_, p1, p2, p3) => this.loadHref(p2, href, parents)
+                    (_, p1, p2, p3) => this.loadHref(p2, href, parents, true)
                         .then(p2 => `${p1}${p2}${p3}`)))
             // replace inline styles
             for (const el of doc.querySelectorAll('style'))
@@ -1039,7 +1090,7 @@ class Loader {
     async replaceCSS(str, href, parents = []) {
         const replacedUrls = await replaceSeries(str,
             /url\(\s*["']?([^'"\n]*?)\s*["']?\s*\)/gi,
-            (_, url) => this.loadHref(url, href, parents)
+            (_, url) => this.loadHref(url, href, parents, true)
                 .then(url => `url("${url}")`))
         // apart from `url()`, strings can be used for `@import` (but why?!)
         return replaceSeries(replacedUrls,
@@ -1102,10 +1153,11 @@ export class EPUB {
     CFI
     #loader
     #encryption
-    constructor({ loadText, loadBlob, getSize, sha1 }) {
+    constructor({ loadText, loadBlob, getSize, hasFile, sha1 }) {
         this.loadText = path => loadText(decodeArchivePath(path))
         this.loadBlob = path => loadBlob(decodeArchivePath(path))
         this.getSize = path => getSize(decodeArchivePath(path))
+        this.hasFile = hasFile && (path => hasFile(decodeArchivePath(path)))
         this.#encryption = new Encryption(deobfuscators(sha1))
     }
     async #loadXML(uri) {
@@ -1144,6 +1196,7 @@ ${doc.querySelector('parsererror').innerText}`)
             loadText: this.loadText,
             loadBlob: uri => Promise.resolve(this.loadBlob(uri))
                 .then(this.#encryption.getDecoder(uri)),
+            hasFile: this.hasFile,
             resources: this.resources,
         })
         this.transformTarget = this.#loader.eventTarget
