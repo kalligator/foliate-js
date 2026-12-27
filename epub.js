@@ -449,15 +449,18 @@ class MediaOverlay extends EventTarget {
     #audio
     #volume = 1
     #rate = 1
-    #state
+    #state = 'stopped'
+    #generation = 0
+    #ready = false
     constructor(book, loadXML) {
         super()
         this.book = book
         this.loadXML = loadXML
     }
-    async #loadSMIL(item) {
-        if (this.#lastMediaOverlayItem === item) return
+    async #loadSMIL(item, generation) {
+        if (this.#lastMediaOverlayItem === item) return true
         const doc = await this.loadXML(item.href)
+        if (generation !== this.#generation) return false
         const resolve = href => href ? resolveURL(href, item.href) : null
         const { $, $$$ } = childGetter(doc, NS.SMIL)
         this.#audioIndex = -1
@@ -475,9 +478,10 @@ class MediaOverlay extends EventTarget {
             return arr
         }, [])
         this.#lastMediaOverlayItem = item
+        return true
     }
     get #activeAudio() {
-        return this.#entries[this.#audioIndex]
+        return this.#entries?.[this.#audioIndex]
     }
     get #activeItem() {
         return this.#activeAudio?.items?.[this.#itemIndex]
@@ -492,26 +496,33 @@ class MediaOverlay extends EventTarget {
     #unhighlight() {
         this.dispatchEvent(new CustomEvent('unhighlight', { detail: this.#activeItem }))
     }
-    async #play(audioIndex, itemIndex) {
+    async #play(audioIndex, itemIndex, generation) {
+        if (generation !== this.#generation) return
         this.#stop()
         this.#audioIndex = audioIndex
         this.#itemIndex = itemIndex
         const src = this.#activeAudio?.src
-        if (!src || !this.#activeItem) return this.start(this.#sectionIndex + 1)
+        if (!src || !this.#activeItem)
+            return this.#start(this.#sectionIndex + 1, () => true, generation)
 
-        const url = URL.createObjectURL(await this.book.loadBlob(src))
+        const blob = await this.book.loadBlob(src)
+        if (generation !== this.#generation) return
+        const url = URL.createObjectURL(blob)
         const audio = new Audio(url)
         this.#audio = audio
+        const active = () => generation === this.#generation && this.#audio === audio
+        const onError = e => { if (active()) this.#error(e) }
         audio.volume = this.#volume
         audio.playbackRate = this.#rate
         audio.addEventListener('timeupdate', () => {
-            if (audio.paused) return
+            if (!active() || audio.paused) return
             const t = audio.currentTime
             const { items } = this.#activeAudio
             if (t > this.#activeItem?.end) {
                 this.#unhighlight()
                 if (this.#itemIndex === items.length - 1) {
-                    this.#play(this.#audioIndex + 1, 0).catch(e => this.#error(e))
+                    this.#play(this.#audioIndex + 1, 0, generation)
+                        .catch(e => { if (generation === this.#generation) this.#error(e) })
                     return
                 }
             }
@@ -520,44 +531,52 @@ class MediaOverlay extends EventTarget {
             if (this.#itemIndex !== oldIndex) this.#highlight()
         })
         audio.addEventListener('error', () =>
-            this.#error(new Error(`Failed to load ${src}`)))
-        audio.addEventListener('playing', () => this.#highlight())
+            onError(new Error(`Failed to load ${src}`)))
+        audio.addEventListener('playing', () => { if (active()) this.#highlight() })
         audio.addEventListener('ended', () => {
-            this.#unhighlight()
-            URL.revokeObjectURL(url)
-            this.#audio = null
-            this.#play(audioIndex + 1, 0).catch(e => this.#error(e))
+            if (!active()) return
+            this.#play(audioIndex + 1, 0, generation)
+                .catch(e => { if (generation === this.#generation) this.#error(e) })
         })
-        if (this.#state === 'paused') {
-            this.#highlight()
+        audio.addEventListener('canplaythrough', () => {
+            if (!active()) return
+            // Seeking in this event is required for WebKit when skipping.
             audio.currentTime = this.#activeItem.begin ?? 0
-        }
-        else audio.addEventListener('canplaythrough', () => {
-            // for some reason need to seek in `canplaythrough`
-            // or it won't play when skipping in WebKit
-            audio.currentTime = this.#activeItem.begin ?? 0
-            this.#state = 'playing'
-            audio.play().catch(e => this.#error(e))
+            this.#ready = true
+            if (this.#state === 'paused') this.#highlight()
+            else audio.play().catch(onError)
         }, { once: true })
     }
-    async start(sectionIndex, filter = () => true) {
-        this.#audio?.pause()
+    start(sectionIndex, filter = () => true) {
+        const generation = ++this.#generation
+        this.#stop()
+        if (this.#state !== 'paused') this.#state = 'playing'
+        return this.#start(sectionIndex, filter, generation)
+    }
+    async #start(sectionIndex, filter, generation, reverse = false) {
+        if (generation !== this.#generation) return
         const section = this.book.sections[sectionIndex]
         const href = section?.id
-        if (!href) return
+        if (!href) { this.#state = 'stopped'; return }
 
         const { mediaOverlay } = section
-        if (!mediaOverlay) return this.start(sectionIndex + 1, filter)
+        if (!mediaOverlay) return this.#start(sectionIndex + (reverse ? -1 : 1), filter, generation, reverse)
+        if (!await this.#loadSMIL(mediaOverlay, generation)
+            || generation !== this.#generation) return
         this.#sectionIndex = sectionIndex
-        await this.#loadSMIL(mediaOverlay)
 
         for (let i = 0; i < this.#entries.length; i++) {
-            const { items } = this.#entries[i]
+            const audioIndex = reverse ? this.#entries.length - 1 - i : i
+            const { items } = this.#entries[audioIndex]
             for (let j = 0; j < items.length; j++) {
-                if (items[j].text.split('#')[0] === href && filter(items[j], j, items))
-                    return this.#play(i, j).catch(e => this.#error(e))
+                const itemIndex = reverse ? items.length - 1 - j : j
+                const item = items[itemIndex]
+                if (item.text.split('#')[0] === href && filter(item, itemIndex, items))
+                    return this.#play(audioIndex, itemIndex, generation)
+                        .catch(e => { if (generation === this.#generation) this.#error(e) })
             }
         }
+        this.#state = 'stopped'
     }
     pause() {
         this.#state = 'paused'
@@ -565,29 +584,45 @@ class MediaOverlay extends EventTarget {
     }
     resume() {
         this.#state = 'playing'
-        this.#audio?.play().catch(e => this.#error(e))
+        const audio = this.#audio
+        if (audio && this.#ready) audio.play()
+            .catch(e => { if (this.#audio === audio) this.#error(e) })
     }
     #stop() {
-        if (this.#audio) {
-            this.#audio.pause()
-            URL.revokeObjectURL(this.#audio.src)
-            this.#audio = null
+        const audio = this.#audio
+        this.#audio = null
+        this.#ready = false
+        if (audio) {
+            audio.pause()
+            URL.revokeObjectURL(audio.src)
             this.#unhighlight()
         }
     }
     stop() {
+        ++this.#generation
         this.#state = 'stopped'
         this.#stop()
     }
     prev() {
-        if (this.#itemIndex > 0) this.#play(this.#audioIndex, this.#itemIndex - 1)
-        else if (this.#audioIndex > 0) this.#play(this.#audioIndex - 1,
-            this.#entries[this.#audioIndex - 1].items.length - 1)
-        else if (this.#sectionIndex > 0)
-            this.start(this.#sectionIndex - 1, (_, i, items) => i === items.length - 1)
+        if (!this.#activeItem
+            || (!this.#itemIndex && !this.#audioIndex && !this.#sectionIndex)) return
+        const generation = ++this.#generation
+        if (this.#state === 'stopped') this.#state = 'playing'
+        if (this.#itemIndex > 0) return this.#play(this.#audioIndex, this.#itemIndex - 1, generation)
+        if (this.#audioIndex > 0) return this.#play(this.#audioIndex - 1,
+            this.#entries[this.#audioIndex - 1].items.length - 1, generation)
+        if (this.#sectionIndex > 0) {
+            this.#stop()
+            return this.#start(this.#sectionIndex - 1, () => true, generation, true)
+        }
     }
     next() {
-        this.#play(this.#audioIndex, this.#itemIndex + 1)
+        if (!this.#activeItem) return
+        const generation = ++this.#generation
+        if (this.#state === 'stopped') this.#state = 'playing'
+        if (this.#itemIndex + 1 < this.#activeAudio.items.length)
+            return this.#play(this.#audioIndex, this.#itemIndex + 1, generation)
+        return this.#play(this.#audioIndex + 1, 0, generation)
     }
     setVolume(volume) {
         this.#volume = volume

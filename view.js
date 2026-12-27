@@ -329,6 +329,7 @@ export class View extends HTMLElement {
     }
     close() {
         ++this.#mediaOverlayGeneration
+        this.mediaOverlay?.stop?.()
         ++this.#ttsInitGeneration
         this.renderer?.destroy()
         this.renderer?.remove()
