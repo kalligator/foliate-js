@@ -29,23 +29,86 @@ const makeExcerpt = (strs, { startIndex, startOffset, endIndex, endOffset }) => 
     return { pre, match, post }
 }
 
+// Fold only conventional typographic variants. Keep mathematical minus and
+// modifier-letter apostrophe distinct; preserve original text and DOM offsets.
+const normalizeTypography = str => str
+    .replace(/[‘’‚‛]/g, "'")
+    .replace(/[“”„‟]/g, '"')
+    .replace(/[‐‑‒–—―]/g, '-')
+
+// A collapsed whitespace run occupies one search character, but range
+// boundaries still need to refer to the unmodified original UTF-16 text.
+const normalizeSearchText = source => {
+    const changes = []
+    let removed = 0
+    const text = normalizeTypography(source).replace(/\s+/g, (run, index) => {
+        if (run.length > 1) {
+            const boundary = index - removed + 1
+            removed += run.length - 1
+            changes.push({ boundary, removed })
+        }
+        return ' '
+    })
+    const originalOffset = offset => {
+        let lo = 0, hi = changes.length
+        while (lo < hi) {
+            const mid = (lo + hi) >>> 1
+            if (changes[mid].boundary <= offset) lo = mid + 1
+            else hi = mid
+        }
+        return offset + (changes[lo - 1]?.removed ?? 0)
+    }
+    return { text, originalOffset }
+}
+
 const simpleSearch = function* (strs, query, options = {}) {
     const { locales = 'en', sensitivity } = options
     const matchCase = sensitivity === 'variant'
-    const haystack = strs.join('')
-    const lowerHaystack = matchCase ? haystack : haystack.toLocaleLowerCase(locales)
-    const needle = matchCase ? query : query.toLocaleLowerCase(locales)
-    const needleLength = needle.length
+    const { text, originalOffset } = normalizeSearchText(strs.join(''))
+    const normalizedQuery = normalizeSearchText(query).text
+    let lowerHaystack = matchCase ? text : text.toLocaleLowerCase(locales)
+    let needle = matchCase ? normalizedQuery : normalizedQuery.toLocaleLowerCase(locales)
+    let mapStart = originalOffset, mapEnd = originalOffset
+    // Locale case folding can expand a scalar (e.g. İ -> i + combining dot).
+    // Use collation over the original segments rather than indexing a longer
+    // lowercase string as though it had the original text's length.
+    if (!matchCase && lowerHaystack.length !== text.length) {
+        if (Intl.Segmenter) {
+            yield* segmenterSearch(strs, query, options)
+            return
+        }
+        // Older embedders without Segmenter still get bounded source offsets.
+        const parts = [], starts = [], ends = []
+        let pos = 0
+        for (const scalar of text) {
+            const folded = scalar.toLocaleLowerCase(locales)
+            parts.push(folded)
+            for (let i = 0; i < folded.length; i++) {
+                starts.push(pos)
+                ends.push(pos + scalar.length)
+            }
+            pos += scalar.length
+        }
+        const joined = parts.join('')
+        if (joined.length !== lowerHaystack.length) {
+            lowerHaystack = joined
+            needle = Array.from(normalizedQuery, x => x.toLocaleLowerCase(locales)).join('')
+        }
+        mapStart = offset => originalOffset(starts[offset] ?? text.length)
+        mapEnd = offset => originalOffset(ends[offset - 1] ?? 0)
+    }
+    if (!needle.length) return
     let index = -1
     let strIndex = -1
     let sum = 0
     do {
         index = lowerHaystack.indexOf(needle, index + 1)
         if (index > -1) {
-            while (sum <= index) sum += strs[++strIndex].length
+            const start = mapStart(index)
+            const end = mapEnd(index + needle.length)
+            while (sum <= start) sum += strs[++strIndex].length
             const startIndex = strIndex
-            const startOffset = index - (sum - strs[strIndex].length)
-            const end = index + needleLength
+            const offset = start - (sum - strs[strIndex].length)
             // walk to the end on a copy of the cursor, as the next match can
             // start before this one ends, and stop at the last run, as `end`
             // is exclusive and can sit right at the end of the text
@@ -54,10 +117,34 @@ const simpleSearch = function* (strs, query, options = {}) {
             while (endSum <= end && endIndex < strs.length - 1)
                 endSum += strs[++endIndex].length
             const endOffset = end - (endSum - strs[endIndex].length)
-            const range = { startIndex, startOffset, endIndex, endOffset }
+            const range = { startIndex, startOffset: offset, endIndex, endOffset }
             yield { range, excerpt: makeExcerpt(strs, range) }
         }
     } while (index > -1)
+}
+
+// Normalize before segmentation so word/character boundaries agree for
+// straight/smart quotes, hyphens, and Unicode spaces. A pending whitespace
+// segment can span several runs; retain the full original start/end range.
+const normalizedSegments = function* (strs, segmenter) {
+    let space
+    for (let strIndex = 0; strIndex < strs.length; strIndex++) {
+        const normalized = normalizeTypography(strs[strIndex]).replace(/\s/g, ' ')
+        for (const { index, segment } of segmenter.segment(normalized)) {
+            if (!/[^\p{Format}]/u.test(segment)) continue
+            const value = { strIndex, index, segment, endIndex: strIndex, endOffset: index + segment.length }
+            if (/^\s+$/u.test(segment)) {
+                if (space) {
+                    space.endIndex = strIndex
+                    space.endOffset = value.endOffset
+                } else space = { ...value, segment: ' ' }
+                continue
+            }
+            if (space) { yield space; space = null }
+            yield value
+        }
+    }
+    if (space) yield space
 }
 
 const segmenterSearch = function* (strs, query, options = {}) {
@@ -71,50 +158,27 @@ const segmenterSearch = function* (strs, query, options = {}) {
         segmenter = new Intl.Segmenter('en', { usage: 'search', granularity })
         collator = new Intl.Collator('en', { sensitivity })
     }
-    const queryLength = Array.from(segmenter.segment(query)).length
-
+    const querySegments = Array.from(normalizedSegments([query], segmenter))
+    const queryLength = querySegments.length
+    if (!queryLength) return
+    const needle = querySegments.map(x => x.segment).join('')
     const substrArr = []
-    let strIndex = 0
-    let segments = segmenter.segment(strs[strIndex])[Symbol.iterator]()
-    main: while (strIndex < strs.length) {
-        while (substrArr.length < queryLength) {
-            const { done, value } = segments.next()
-            if (done) {
-                // the current string is exhausted
-                // move on to the next string
-                strIndex++
-                if (strIndex < strs.length) {
-                    segments = segmenter.segment(strs[strIndex])[Symbol.iterator]()
-                    continue
-                } else break main
-            }
-            const { index, segment } = value
-            // ignore formatting characters
-            if (!/[^\p{Format}]/u.test(segment)) continue
-            // normalize whitespace
-            if (/\s/u.test(segment)) {
-                if (!/\s/u.test(substrArr[substrArr.length - 1]?.segment))
-                    substrArr.push({ strIndex, index, segment: ' ' })
-                continue
-            }
-            value.strIndex = strIndex
-            substrArr.push(value)
-        }
+    for (const value of normalizedSegments(strs, segmenter)) {
+        if (substrArr.length === queryLength) substrArr.shift()
+        substrArr.push(value)
+        if (substrArr.length < queryLength) continue
         const substr = substrArr.map(x => x.segment).join('')
-        if (collator.compare(query, substr) === 0) {
-            const endIndex = strIndex
-            const lastSeg = substrArr[substrArr.length - 1]
-            const endOffset = lastSeg.index + lastSeg.segment.length
-            const startIndex = substrArr[0].strIndex
-            const startOffset = substrArr[0].index
-            const range = { startIndex, startOffset, endIndex, endOffset }
+        if (collator.compare(needle, substr) === 0) {
+            const first = substrArr[0], last = substrArr[substrArr.length - 1]
+            const range = { startIndex: first.strIndex, startOffset: first.index,
+                endIndex: last.endIndex, endOffset: last.endOffset }
             yield { range, excerpt: makeExcerpt(strs, range) }
         }
-        substrArr.shift()
     }
 }
 
-export const search = (strs, query, options) => {
+export const search = (strs, query, options = {}) => {
+    if (!strs.length || !query.length) return []
     const { granularity = 'grapheme', sensitivity = 'base' } = options
     if (!Intl?.Segmenter || granularity === 'grapheme'
     && (sensitivity === 'variant' || sensitivity === 'accent'))

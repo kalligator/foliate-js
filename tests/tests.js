@@ -32,3 +32,5 @@ import "./noble-scrolled-direction-tests.js"
 import "./noble-namespace-image-tests.js"
 
 import "./noble-resource-url-tests.js"
+
+import "./noble-typographic-search-tests.js"
