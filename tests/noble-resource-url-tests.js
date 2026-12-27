@@ -39,7 +39,17 @@ try{
     plain.sections[0].unload();plain.sections[1].unload()
     await new Promise(resolve=>setTimeout(resolve,150))
     const plainOldBlob=await canFetch(before.fallback)
-    check(plainSecond.fallback===before.fallback&&revoked.includes(before.fallback),'ordinary reference and revoke behavior',plainOldBlob)
+    const plainFresh=srcs(await parse(await plain.sections[0].load()))
+    plain.sections[0].unload()
+    // WebKit can retain previously loaded blobs in its memory cache after
+    // revocation. Test actual revocation and an unconsumed fresh URL instead
+    // of assuming two unrelated cached fetches have identical outcomes.
+    check(plainSecond.fallback===before.fallback
+        &&revoked.filter(url=>url===before.fallback).length===1
+        &&plainFresh.fallback!==before.fallback
+        &&revoked.filter(url=>url===plainFresh.fallback).length===1
+        &&!await canFetch(plainFresh.fallback),
+        'ordinary shared reference, exact revocation, and fresh URL invalidation',plainOldBlob)
     const count=new Map()
     book.transformTarget.addEventListener('data',({detail})=>{
         count.set(detail.name,(count.get(detail.name)??0)+1)
@@ -61,12 +71,16 @@ try{
     book.sections[1].unload()
     await new Promise(resolve=>setTimeout(resolve,150))
     const oldBlob=await canFetch(a.fallback), oldData=await canFetch(a.shared)
-    check(revoked.includes(a.fallback) && oldData && oldBlob===plainOldBlob,'last unload matches ordinary blob revocation and preserves data URL',{oldBlob,plainOldBlob,oldData,revoked:revoked.includes(a.fallback)})
+    check(revoked.filter(url=>url===a.fallback).length===1 && oldData,
+        'last unload revokes generated blob once and preserves data URL',
+        {oldBlob,plainOldBlob,oldData,revoked:revoked.includes(a.fallback)})
     console.log('RESOURCE_URL_REVOKE_OBSERVATION '+JSON.stringify({oldBlob,plainOldBlob,oldData}))
     const c=srcs(await parse(await book.sections[0].load()))
     check(c.shared===custom&&c.fallback!==a.fallback&&['shared.svg','async.svg','fallback.svg'].every(name=>count.get(name)===2),'reload regenerates resources and reapplies hook',Object.fromEntries(count))
     book.destroy()
-    check(!await canFetch(c.fallback)&&await canFetch(c.shared),'destroy revokes generated blob only')
+    check(revoked.filter(url=>url===c.fallback).length===1
+        &&!await canFetch(c.fallback)&&await canFetch(c.shared),
+        'destroy invalidates fresh unconsumed blob and preserves data URL')
 }catch(e){check(false,'exception',String(e.stack??e))}
 finally{plain.destroy();book.destroy();URL.revokeObjectURL=originalRevoke}
 console.log(`RESOURCE_URL_COMPLETE ${pass} ${fail}`)
