@@ -507,6 +507,17 @@ export class FixedLayout extends HTMLElement {
         if (!s && this.atStart) this.dispatchEvent(new Event("reached-start"))
         else if (!s) return await this.goToSpread(this.#index - 1, this.rtl ? 'left' : 'right', 'page')
     }
+    firstSection() {
+        if (this.book.sections.length) return this.goTo({ index: 0 })
+    }
+    lastSection() {
+        const index = this.book.sections.length - 1
+        if (index >= 0) return this.goTo({ index })
+    }
+    prevSection() {
+        const index = this.index - 1
+        if (index >= 0 && index < this.book.sections.length) return this.goTo({ index })
+    }
     nextSection() {
         const index = this.index + 1
         if (index >= 0 && index < this.book.sections.length) return this.goTo({ index })

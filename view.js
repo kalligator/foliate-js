@@ -518,6 +518,19 @@ export class View extends HTMLElement {
             console.error(`Could not go to ${target}`)
         }
     }
+    async goToBookBoundary(end = false) {
+        const sections = this.book?.sections ?? []
+        const readable = section => !section.unsupported
+            && (this.isFixedLayout || section.linear !== 'no')
+        const index = end ? sections.findLastIndex(readable) : sections.findIndex(readable)
+        if (index < 0) return
+        try {
+            if (await this.renderer.goTo({ index, anchor: () => end ? 1 : 0 }) === false) return
+            // Use the relocated location, so history can return to the last
+            // page of a long final section rather than its beginning.
+            this.history.pushState(this.lastLocation?.cfi ?? index)
+        } catch (e) { console.error(e) }
+    }
     async goToFraction(frac) {
         const [index, anchor] = this.#sectionProgress.getSection(frac)
         await this.renderer.goTo({ index, anchor })
