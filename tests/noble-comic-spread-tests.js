@@ -9,6 +9,7 @@ const blobs=new Map([['001.PNG',await image(120,60,'image/png')],['002.jpg',awai
 let loads=0,active=0,maximum=0
 const loader={entries:[...blobs.keys()].map(filename=>({filename})),getSize:n=>n==='010.png'?64*1024*1024:blobs.get(n)?.size??1,loadBlob:async n=>{loads++;active++;maximum=Math.max(maximum,active);await new Promise(r=>setTimeout(r,5));active--;if(n==='009.png')throw Error('missing fixture');return blobs.get(n)}}
 const standard=makeComicBook(loader,{name:'fixture.cbz'})
+console.assert(standard.sections.every(section=>section.generatedComicPage===true),'internal generated comic marker on each archive image')
 console.assert(standard.sections.length===10&&loads===0,'default comic API is synchronous, does not scan images')
 const smart=await makeComicBook(loader,{name:'fixture.cbz'},true)
 console.assert(smart.sections[0].pageSpread==='center','uppercase PNG detected')
@@ -24,6 +25,7 @@ try {
  smart.sections=smart.sections.slice(0,3)
  r.open(smart);await r.goTo({index:0})
  console.assert(r.index===0&&r.getRenderDetails().centerWidth>0,'landscape first page centers without phantom spread')
+ await wait(100);console.assert(r.getContents()[0]?.doc.defaultView.frameElement.style.opacity==='1','generated comic fully revealed after first paint')
  await r.goTo({index:1})
  console.assert(r.index===1,'portrait following landscape remains navigable')
  let settled=event();r.setAttribute('spread','none');await settled

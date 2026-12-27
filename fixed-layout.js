@@ -128,8 +128,18 @@ export class FixedLayout extends HTMLElement {
         this.#root.append(element)
         if (!src) return { index, blank: true, element, iframe, ensureReady: async () => {} }
         return new Promise(resolve => {
-            iframe.addEventListener('load', () => {
+            iframe.addEventListener('load', async () => {
                 const doc = iframe.contentDocument
+                const comic = this.book?.sections[index]?.generatedComicPage === true
+                // A generated comic image can be loaded but not yet decoded.
+                // Scope the extra readiness step to our own comic wrappers.
+                if (comic) {
+                    const img = doc.querySelector('img')
+                    if (img?.decode) await Promise.race([img.decode().catch(() => {}),
+                        new Promise(resolve => setTimeout(resolve, 300))])
+                    iframe.style.colorScheme = 'light'
+                    iframe.style.opacity = '0.001'
+                }
                 this.dispatchEvent(new CustomEvent('load', { detail: { doc, index } }))
                 const { width, height } = getViewport(doc, this.defaultViewport)
                 const observer = new ResizeObserver(() => requestAnimationFrame(() => {
@@ -161,7 +171,7 @@ export class FixedLayout extends HTMLElement {
                     width: parseFloat(width),
                     height: parseFloat(height),
                     onZoom, ensureReady,
-                    observer,
+                    observer, comic,
                 })
             }, { once: true })
             iframe.src = src
@@ -223,6 +233,21 @@ export class FixedLayout extends HTMLElement {
                 element.style.display = 'none'
             }
             if (onZoom) await Promise.resolve(onZoom({ doc: frame.iframe.contentDocument, scale })).catch(console.error)
+            if (frame.comic && !frame.comicPainted && element.style.display !== 'none') {
+                // WebKit can present an opaque white first compositor frame
+                // even after the comic iframe's load event. Give the now-sized
+                // frame two paint opportunities at near-zero opacity, then reveal.
+                frame.comicPaintReady ??= new Promise(resolve => requestAnimationFrame(() =>
+                    requestAnimationFrame(resolve))).then(() => {
+                    if (element.isConnected && [this.#left, this.#right, this.#center].includes(frame)) {
+                        frame.comicPainted = true
+                        iframe.style.opacity = '1'
+                    }
+                })
+                // A background/hidden webview can throttle animation frames;
+                // never block navigation indefinitely waiting for visibility.
+                await Promise.race([frame.comicPaintReady, new Promise(resolve => setTimeout(resolve, 200))])
+            }
             if (overlayer && frame.element.isConnected) this.#styleOverlayer(frame)
         }
         if (this.#center) {

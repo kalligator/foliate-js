@@ -97,7 +97,7 @@ export const makeComicBook = ({ entries, loadBlob, getSize }, file, smartSpreads
         if (cache.has(name)) return cache.get(name)
         const src = URL.createObjectURL(await loadBlob(name))
         const page = URL.createObjectURL(
-            new Blob([`<!DOCTYPE html><html><head><meta charset="utf-8"></head><body style="margin: 0"><img src="${src}"></body></html>`], { type: 'text/html' }))
+            new Blob([`<!DOCTYPE html><html style="background: transparent; color-scheme: light"><head><meta charset="utf-8"></head><body style="margin: 0; background: transparent"><img src="${src}"></body></html>`], { type: 'text/html' }))
         urls.set(name, [src, page])
         cache.set(name, page)
         return page
@@ -123,6 +123,7 @@ export const makeComicBook = ({ entries, loadBlob, getSize }, file, smartSpreads
     book.metadata = { title: file.name }
     book.sections = files.map(name => ({
         id: name,
+        generatedComicPage: true,
         load: () => load(name),
         unload: () => unload(name),
         size: getSize(name),
