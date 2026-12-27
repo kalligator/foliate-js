@@ -457,15 +457,11 @@ class MediaOverlay extends EventTarget {
         this.book = book
         this.loadXML = loadXML
     }
-    async #loadSMIL(item, generation) {
-        if (this.#lastMediaOverlayItem === item) return true
+    async #readSMIL(item) {
         const doc = await this.loadXML(item.href)
-        if (generation !== this.#generation) return false
         const resolve = href => href ? resolveURL(href, item.href) : null
         const { $, $$$ } = childGetter(doc, NS.SMIL)
-        this.#audioIndex = -1
-        this.#itemIndex = -1
-        this.#entries = $$$(doc, 'par').reduce((arr, $par) => {
+        return $$$(doc, 'par').reduce((arr, $par) => {
             const text = resolve($($par, 'text')?.getAttribute('src'))
             const $audio = $($par, 'audio')
             if (!text || !$audio) return arr
@@ -477,8 +473,29 @@ class MediaOverlay extends EventTarget {
             else arr.push({ src, items: [{ text, begin, end }] })
             return arr
         }, [])
+    }
+    async #loadSMIL(item, generation) {
+        if (this.#lastMediaOverlayItem === item) return true
+        const entries = await this.#readSMIL(item)
+        if (generation !== this.#generation) return false
+        this.#audioIndex = -1
+        this.#itemIndex = -1
+        this.#entries = entries
         this.#lastMediaOverlayItem = item
         return true
+    }
+    // Read a candidate without mutating the playback cursor or interrupting
+    // audio. An unmatched selection must not stop an existing presentation.
+    async findCue(sectionIndex, filter) {
+        const section = this.book.sections[sectionIndex]
+        const item = section?.mediaOverlay
+        if (!item) return null
+        const entries = this.#lastMediaOverlayItem === item ? this.#entries
+            : await this.#readSMIL(item)
+        for (const { items } of entries)
+            for (const cue of items)
+                if (cue.text.split('#')[0] === section.id && filter(cue)) return cue.text
+        return null
     }
     get #activeAudio() {
         return this.#entries?.[this.#audioIndex]

@@ -683,9 +683,54 @@ export class View extends HTMLElement {
         const index = this.renderer.index ?? this.renderer.getContents()[0]?.index
         if (index != null) return this.mediaOverlay.start(index, () => generation === this.#mediaOverlayGeneration)
     }
+    cancelMediaOverlaySelection() { ++this.#mediaOverlayGeneration }
     stopMediaOverlay() {
-        ++this.#mediaOverlayGeneration
+        this.cancelMediaOverlaySelection()
         return this.mediaOverlay?.stop()
+    }
+    pauseMediaOverlay() {
+        this.cancelMediaOverlaySelection()
+        return this.mediaOverlay?.pause()
+    }
+    resumeMediaOverlay() {
+        this.cancelMediaOverlaySelection()
+        return this.mediaOverlay?.resume()
+    }
+    previousMediaOverlay() {
+        this.cancelMediaOverlaySelection()
+        return this.mediaOverlay?.prev()
+    }
+    nextMediaOverlay() {
+        this.cancelMediaOverlaySelection()
+        return this.mediaOverlay?.next()
+    }
+    async startMediaOverlayFromCFI(cfi) {
+        const generation = ++this.#mediaOverlayGeneration
+        const { book, mediaOverlay, renderer } = this
+        if (!mediaOverlay) return null
+        const { index, anchor } = this.resolveNavigation(cfi) ?? {}
+        const doc = renderer.getContents().find(item => item.index === index)?.doc
+        if (!doc || !book.sections[index]?.mediaOverlay) return null
+        const range = anchor?.(doc)
+        if (!range?.startContainer || range.startContainer.ownerDocument !== doc) return null
+        const node = range.startContainer
+        // Text selections may begin in inline markup or at a child boundary.
+        const start = node.nodeType === Node.ELEMENT_NODE
+            ? node.childNodes[range.startOffset] ?? node : node
+        const match = await mediaOverlay.findCue(index, ({ text }) => {
+            const target = book.resolveHref(text)
+            if (target?.index !== index) return false
+            const clip = target.anchor(doc)
+            return clip === 0 || clip?.contains?.(start)
+        })
+        const current = () => generation === this.#mediaOverlayGeneration
+            && this.mediaOverlay === mediaOverlay && this.renderer === renderer
+        if (!match || !current()
+            || !renderer.getContents().some(item => item.index === index && item.doc === doc))
+            return null
+        mediaOverlay.stop()
+        await mediaOverlay.start(index, ({ text }) => current() && text === match)
+        return current() ? match : null
     }
     // EPUB href or a fragment in the current section. Resolve to the matched
     // SMIL text href (not a guarantee of playback), or null without falling through.
