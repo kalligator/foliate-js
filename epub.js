@@ -791,6 +791,23 @@ class Resources {
     }
 }
 
+// Prevent book-origin script execution in HTML content documents even when
+// the embedder's host policy is permissive. A host CSP is still mandatory:
+// raw SVG, other book formats, nested documents and external resource
+// policies are not a complete sandbox under this section-only restriction.
+const blockSectionScripts = doc => {
+    const root = doc.documentElement
+    if (root?.namespaceURI !== NS.XHTML || root.localName !== 'html') return
+    const head = Array.from(root.children).find(el =>
+        el.namespaceURI === NS.XHTML && el.localName === 'head')
+        ?? doc.createElementNS(NS.XHTML, 'head')
+    if (root.firstElementChild !== head) root.prepend(head)
+    const meta = doc.createElementNS(NS.XHTML, 'meta')
+    meta.setAttribute('http-equiv', 'Content-Security-Policy')
+    meta.setAttribute('content', "script-src 'none'; script-src-attr 'none'; script-src-elem 'none'")
+    head.prepend(meta)
+}
+
 // Standalone SVG is an EPUB content document, but the reflowable
 // paginator requires an XHTML body. Keep the SVG itself inline, including
 // identifiers, links and text, rather than flattening it to a raster image.
@@ -815,6 +832,7 @@ const wrapSpineSVG = svg => {
         }
     }
     body.append(doc.importNode(svg.documentElement, true))
+    blockSectionScripts(doc)
     return doc
 }
 
@@ -969,6 +987,7 @@ class Loader {
                 item.mediaType = MIME.HTML
                 doc = new DOMParser().parseFromString(str, item.mediaType)
             }
+            if ([MIME.XHTML, MIME.HTML].includes(item.mediaType)) blockSectionScripts(doc)
             // replace hrefs in XML processing instructions
             // this is mainly for SVGs that use xml-stylesheet
             if ([MIME.XHTML, MIME.SVG].includes(item.mediaType)) {
@@ -1145,6 +1164,7 @@ ${doc.querySelector('parsererror').innerText}`)
                 unload: () => this.#loader.unloadSection(item, wrapSVG()),
                 createDocument: !isSpineDocument(item) ? undefined : async () => {
                     const doc = await this.loadDocument(item)
+                    if ([MIME.XHTML, MIME.HTML].includes(item.mediaType)) blockSectionScripts(doc)
                     return wrapSVG() ? wrapSpineSVG(doc) : doc
                 },
                 size: this.getSize(item.href),

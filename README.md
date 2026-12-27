@@ -80,6 +80,8 @@ EPUB books can contain [scripted content](https://www.w3.org/TR/epub/#sec-script
 
 It is therefore imperative that you use [Content Security Policy (CSP)](https://developer.mozilla.org/en-US/docs/Web/HTTP/CSP) to block all scripts except `'self'`. An EPUB file for testing can be found at https://github.com/johnfactotum/epub-test.
 
+The EPUB loader also adds a restrictive script policy to HTML/XHTML content documents, including wrapped reflowable SVG spine pages, as defense in depth. The strict parent policy is still required: raw SVG, nested documents, other formats and external resource requests are not comprehensively contained by this section-only policy.
+
 > [!CAUTION]
 > Do NOT use this library (or any other e-book library, for that matter) without CSP unless you completely trust the content you're rendering or can block scripts by other means.
 
