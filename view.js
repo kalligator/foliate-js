@@ -596,7 +596,7 @@ export class View extends HTMLElement {
         const { searchMatcher } = await import('./search.js')
         const { query, index } = opts
         const matcher = searchMatcher(textWalker,
-            { defaultLocale: this.language, ...opts })
+            { defaultLocale: this.language.canonical, ...opts })
         const iter = index != null
             ? this.#searchSection(matcher, query, index)
             : this.#searchBook(matcher, query)
@@ -611,7 +611,8 @@ export class View extends HTMLElement {
                 this.#searchResults.set(result.index, list)
                 for (const item of list) this.addAnnotation(item)
                 yield {
-                    label: this.#tocProgress?.getProgress(result.index)?.label ?? '',
+                    label: this.#tocProgress?.getProgress(result.index)?.label
+                        || this.book.sections[result.index].label || '',
                     subitems: result.subitems,
                 }
             }

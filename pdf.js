@@ -12,6 +12,20 @@ const textLayerBuilderCSS = await fetchText(pdfjsPath('text_layer_builder.css'))
 // https://raw.githubusercontent.com/mozilla/pdf.js/refs/tags/v5.5.207/web/annotation_layer_builder.css
 const annotationLayerBuilderCSS = await fetchText(pdfjsPath('annotation_layer_builder.css'))
 
+const hideTextLayerCanvases = () => {
+    // hide "offscreen" canvases appended to docuemnt when rendering text layer
+    // https://github.com/mozilla/pdf.js/blob/642b9a5ae67ef642b9a8808fd9efd447e8c350e2/web/pdf_viewer.css#L51-L58
+    for (const canvas of document.querySelectorAll('.hiddenCanvasElement'))
+        Object.assign(canvas.style, {
+            position: 'absolute',
+            top: '0',
+            left: '0',
+            width: '0',
+            height: '0',
+            display: 'none',
+        })
+}
+
 const render = async (page, doc, zoom) => {
     const scale = zoom * devicePixelRatio
     doc.documentElement.style.transform = `scale(${1 / devicePixelRatio})`
@@ -49,17 +63,7 @@ const render = async (page, doc, zoom) => {
         container.onpointerup = () => container.classList.remove('selecting')
     }
 
-    // hide "offscreen" canvases appended to docuemnt when rendering text layer
-    // https://github.com/mozilla/pdf.js/blob/642b9a5ae67ef642b9a8808fd9efd447e8c350e2/web/pdf_viewer.css#L51-L58
-    for (const canvas of document.querySelectorAll('.hiddenCanvasElement'))
-        Object.assign(canvas.style, {
-            position: 'absolute',
-            top: '0',
-            left: '0',
-            width: '0',
-            height: '0',
-            display: 'none',
-        })
+    hideTextLayerCanvases()
 
     if (doc._annotationLayer) doc._annotationLayer.update({ viewport })
     else {
@@ -75,17 +79,7 @@ const render = async (page, doc, zoom) => {
     }
 }
 
-const renderPage = async (page, getImageBlob) => {
-    const viewport = page.getViewport({ scale: 1 })
-    if (getImageBlob) {
-        const canvas = document.createElement('canvas')
-        canvas.height = viewport.height
-        canvas.width = viewport.width
-        const canvasContext = canvas.getContext('2d')
-        await page.render({ canvasContext, viewport }).promise
-        return new Promise(resolve => canvas.toBlob(resolve))
-    }
-    const src = URL.createObjectURL(new Blob([`
+const pageHTML = viewport => `
         <!DOCTYPE html>
         <html>
         <meta charset="utf-8">
@@ -110,7 +104,19 @@ const renderPage = async (page, getImageBlob) => {
         <div id="canvas"></div>
         <div class="textLayer"></div>
         <div class="annotationLayer"></div>
-    `], { type: 'text/html' }))
+    `
+
+const renderPage = async (page, getImageBlob) => {
+    const viewport = page.getViewport({ scale: 1 })
+    if (getImageBlob) {
+        const canvas = document.createElement('canvas')
+        canvas.height = viewport.height
+        canvas.width = viewport.width
+        const canvasContext = canvas.getContext('2d')
+        await page.render({ canvasContext, viewport }).promise
+        return new Promise(resolve => canvas.toBlob(resolve))
+    }
+    const src = URL.createObjectURL(new Blob([pageHTML(viewport)], { type: 'text/html' }))
     // Queue renders for a particular document, dropping stale pending zooms.
     // A concurrent first render must not create overlapping text layers.
     const requests = new WeakMap()
@@ -169,6 +175,19 @@ export const makePDF = async file => {
     const cache = new Map()
     book.sections = Array.from({ length: pdf.numPages }).map((_, i) => ({
         id: i,
+        label: String(i + 1),
+        createDocument: async () => {
+            const page = await pdf.getPage(i + 1)
+            const viewport = page.getViewport({ scale: 1 })
+            const doc = new DOMParser().parseFromString(pageHTML(viewport), 'text/html')
+            const textLayer = new pdfjsLib.TextLayer({
+                textContentSource: await page.streamTextContent(),
+                container: doc.querySelector('.textLayer'), viewport,
+            })
+            await textLayer.render()
+            hideTextLayerCanvases()
+            return doc
+        },
         load: async () => {
             const cached = cache.get(i)
             if (cached) return cached
