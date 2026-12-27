@@ -46,6 +46,19 @@ export class FixedLayout extends HTMLElement {
     #side
     #zoom
     #gen = 0
+    #pinchScale = globalThis.visualViewport?.scale ?? 1
+    #pinchTimer = null
+    #onPinchResize = () => {
+        const scale = globalThis.visualViewport?.scale ?? 1
+        if (scale === this.#pinchScale) return
+        this.#pinchScale = scale
+        if (this.#pinchTimer !== null) clearTimeout(this.#pinchTimer)
+        this.#pinchTimer = setTimeout(() => {
+            this.#pinchTimer = null
+            if ([this.#left, this.#right, this.#center].some(f => f?.onZoom))
+                this.#render().catch(console.error)
+        }, 140)
+    }
     constructor() {
         super()
 
@@ -64,6 +77,7 @@ export class FixedLayout extends HTMLElement {
         this.#oddPages = this.getAttribute('odd-pages')
 
         this.#observer.observe(this)
+        globalThis.visualViewport?.addEventListener('resize', this.#onPinchResize)
     }
     attributeChangedCallback(name, _, value) {
         switch (name) {
@@ -480,6 +494,9 @@ export class FixedLayout extends HTMLElement {
         }
     }
     destroy() {
+        globalThis.visualViewport?.removeEventListener('resize', this.#onPinchResize)
+        if (this.#pinchTimer !== null) clearTimeout(this.#pinchTimer)
+        this.#pinchTimer = null
         for (const f of [this.#left, this.#right, this.#center]) f?.observer?.disconnect()
         ++this.#gen
         this.#observer.unobserve(this)

@@ -32,14 +32,23 @@ const render = async (page, doc, zoom) => {
     doc.documentElement.style.transformOrigin = 'top left'
     doc.documentElement.style.setProperty('--scale-factor', scale)
     const viewport = page.getViewport({ scale })
+    // Pinch changes visual zoom without reflowing the fixed-layout page.
+    // Increase only raster resolution, not the logical text/annotation layer.
+    const pinch = Math.max(1, globalThis.visualViewport?.scale || 1)
+    const boost = Math.max(1, Math.min(pinch,
+        Math.sqrt(16777216 / Math.max(1, viewport.width * viewport.height)),
+        8192 / Math.max(1, viewport.width, viewport.height)))
+    const rasterViewport = boost === 1 ? viewport : page.getViewport({ scale: scale * boost })
 
     // the canvas must be in the `PDFDocument`'s `ownerDocument`
     // (`globalThis.document` by default); that's where the fonts are loaded
     const canvas = document.createElement('canvas')
-    canvas.height = viewport.height
-    canvas.width = viewport.width
+    canvas.height = rasterViewport.height
+    canvas.width = rasterViewport.width
+    canvas.style.width = `${Math.floor(viewport.width)}px`
+    canvas.style.height = `${Math.floor(viewport.height)}px`
     const canvasContext = canvas.getContext('2d')
-    await page.render({ canvasContext, viewport }).promise
+    await page.render({ canvasContext, viewport: rasterViewport }).promise
     doc.querySelector('#canvas').replaceChildren(doc.adoptNode(canvas))
 
     if (doc._textLayer) doc._textLayer.update({ viewport })
