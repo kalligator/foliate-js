@@ -180,14 +180,35 @@ export const getFeed = doc => {
     const links = children.filter(filter('link')).map(getLink)
     const linksByRel = groupByArray(links, link => link.rel)
 
+    const selfType = parseMediaType(linksByRel.get('self')?.[0]?.type)
+    const acquisitionFeed = selfType?.parameters.kind?.toLowerCase() === 'acquisition'
+    const isEntryLink = link => {
+        const type = parseMediaType(link.type)
+        return isOPDSCatalog(link.type) && type?.parameters.type?.toLowerCase() === 'entry'
+    }
+    const isNavigationLink = link => isOPDSCatalog(link.type) && !isEntryLink(link)
+        && (!link.rel?.length || link.rel.some(rel => ['subsection', 'alternate', 'self'].includes(rel)))
+
     const groupedItems = new Map([[null, []]])
     const groupLinkMap = new Map()
     for (const entry of entries) {
         const children = Array.from(entry.children)
         const links = children.filter(filter('link')).map(getLink)
         const linksByRel = groupByArray(links, link => link.rel)
-        const isPub = [...linksByRel.keys()]
+        const hasAcquisition = [...linksByRel.keys()]
             .some(rel => rel?.startsWith(REL.ACQ) || rel === 'preview')
+        const navigationLink = links.find(isNavigationLink)
+        // Metadata-only publications may have no acquisition URL at all. Calibre-web
+        // also labels its publication feeds as navigation, even for physical books.
+        // A genuine subsection/feed link still takes precedence over cover metadata.
+        const bibliographic = children.some(el =>
+            [NS.DC, NS.DCTERMS].includes(el.namespaceURI)
+            && ['identifier', 'publisher', 'language', 'issued', 'date', 'format'].includes(el.localName))
+            || (children.some(filter('author')) && children.some(filter('published')))
+        const publicationEvidence = acquisitionFeed || bibliographic
+            || links.some(isEntryLink)
+            || REL.COVER.concat(REL.THUMBNAIL).some(rel => linksByRel.has(rel))
+        const isPub = hasAcquisition || (!navigationLink && publicationEvidence)
 
         const groupLinks = linksByRel.get(REL.GROUP) ?? linksByRel.get('collection')
         const groupLink = groupLinks?.length
@@ -197,7 +218,7 @@ export const getFeed = doc => {
 
         const item = isPub
             ? getPublication(entry)
-            : Object.assign(links.find(link => isOPDSCatalog(link.type)) ?? links[0] ?? {}, {
+            : Object.assign(navigationLink ?? links.find(link => isOPDSCatalog(link.type)) ?? links[0] ?? {}, {
                 title: children.find(filter('title'))?.textContent,
                 [SYMBOL.SUMMARY]: getSummary(children.find(filter('summary')),
                     children.find(filter('content'))),
@@ -208,8 +229,13 @@ export const getFeed = doc => {
         else groupedItems.set(groupLink.href, [item])
     }
     const [items, ...groups] = Array.from(groupedItems, ([key, items]) => {
-        const itemsKey = items[0]?.metadata ? 'publications' : 'navigation'
-        if (key == null) return { [itemsKey]: items }
+        const publications = items.filter(item => item.metadata)
+        const navigation = items.filter(item => !item.metadata)
+        const collections = {
+            ...(publications.length ? { publications } : {}),
+            ...(navigation.length || !publications.length ? { navigation } : {}),
+        }
+        if (key == null) return collections
         const link = groupLinkMap.get(key)
         return {
             metadata: {
@@ -217,7 +243,7 @@ export const getFeed = doc => {
                 numberOfItems: link.properties.numberOfItems,
             },
             links: [{ rel: 'self', href: link.href, type: link.type }],
-            [itemsKey]: items,
+            ...collections,
         }
     })
     return {
