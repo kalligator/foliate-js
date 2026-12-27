@@ -144,12 +144,6 @@ const renderPage = async (page, getImageBlob) => {
     return { src, onZoom }
 }
 
-const makeTOCItem = item => ({
-    label: item.title,
-    href: JSON.stringify(item.dest),
-    subitems: item.items.length ? item.items.map(makeTOCItem) : null,
-})
-
 export const makePDF = async file => {
     const transport = new pdfjsLib.PDFDataRangeTransport(file.size, [])
     transport.requestDataRange = (begin, end) => {
@@ -181,8 +175,40 @@ export const makePDF = async file => {
         rights: metadata?.get('dc:rights'),
     }
 
+    // A readable PDF may contain stale or malformed outline destinations. Resolve
+    // each outline once, retain its title/children, but make an unresolved row
+    // non-actionable. The original null-destination guard still applies to links.
+    const outlineIndices = new Map()
+    const resolveDestination = async href => {
+        if (typeof href !== 'string' || !href) return null
+        if (outlineIndices.has(href)) return outlineIndices.get(href)
+        try {
+            const parsed = JSON.parse(href)
+            const dest = typeof parsed === 'string' ? await pdf.getDestination(parsed) : parsed
+            if (!Array.isArray(dest) || dest[0] == null) return null
+            const target = dest[0]
+            // PDF.js explicit destinations may identify a zero-based page index
+            // or an indirect page reference. Invalid references must not abort open.
+            const index = Number.isInteger(target) ? target : await pdf.getPageIndex(target)
+            return Number.isInteger(index) && index >= 0 && index < pdf.numPages ? index : null
+        } catch { return null }
+    }
+    const makeTOC = async items => {
+        const toc = []
+        for (const item of items) {
+            const href = item.dest == null ? null : JSON.stringify(item.dest)
+            const index = href ? await resolveDestination(href) : null
+            if (href) outlineIndices.set(href, index)
+            toc.push({
+                label: item.title,
+                href: index == null ? null : href,
+                subitems: item.items?.length ? await makeTOC(item.items) : null,
+            })
+        }
+        return toc
+    }
     const outline = await pdf.getOutline()
-    book.toc = outline?.map(makeTOCItem)
+    book.toc = outline ? await makeTOC(outline) : undefined
 
     const cache = new Map()
     book.sections = Array.from({ length: pdf.numPages }).map((_, i) => ({
@@ -211,20 +237,12 @@ export const makePDF = async file => {
     }))
     book.isExternal = uri => /^\w+:/i.test(uri)
     book.resolveHref = async href => {
-        const parsed = JSON.parse(href)
-        const dest = typeof parsed === 'string'
-            ? await pdf.getDestination(parsed) : parsed
-        if (dest?.[0] == null) return null
-        const index = await pdf.getPageIndex(dest[0])
-        return { index }
+        const index = await resolveDestination(href)
+        return index == null ? null : { index }
     }
     book.splitTOCHref = async href => {
-        const parsed = JSON.parse(href)
-        const dest = typeof parsed === 'string'
-            ? await pdf.getDestination(parsed) : parsed
-        if (dest?.[0] == null) return null
-        const index = await pdf.getPageIndex(dest[0])
-        return [index, null]
+        const index = await resolveDestination(href)
+        return index == null ? null : [index, null]
     }
     book.getTOCFragment = doc => doc.documentElement
     book.getCover = async () => renderPage(await pdf.getPage(1), true)

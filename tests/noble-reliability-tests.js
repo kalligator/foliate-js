@@ -70,9 +70,13 @@ const pdfFixture=()=>{
         '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
         '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Contents 4 0 R >>',
         '<< /Length 0 >>\nstream\n\nendstream',
-        '<< /Type /Outlines /First 6 0 R /Last 7 0 R /Count 2 >>',
-        '<< /Title (Missing) /Parent 5 0 R /Next 7 0 R >>',
-        '<< /Title (Valid) /Parent 5 0 R /Prev 6 0 R /Dest [3 0 R /Fit] >>',
+        '<< /Type /Outlines /First 6 0 R /Last 10 0 R /Count 5 >>',
+        '<< /Title (Missing) /Parent 5 0 R /Next 7 0 R /First 11 0 R /Last 11 0 R /Count 1 >>',
+        '<< /Title (Missing named) /Parent 5 0 R /Prev 6 0 R /Next 8 0 R /Dest (NotPresent) >>',
+        '<< /Title (Invalid reference) /Parent 5 0 R /Prev 7 0 R /Next 9 0 R /Dest [99 0 R /Fit] >>',
+        '<< /Title (Numeric) /Parent 5 0 R /Prev 8 0 R /Next 10 0 R /Dest [0 /Fit] >>',
+        '<< /Title (Valid) /Parent 5 0 R /Prev 9 0 R /Dest [3 0 R /Fit] >>',
+        '<< /Title (Child) /Parent 6 0 R /Dest [3 0 R /Fit] >>',
     ]
     let pdf='%PDF-1.4\n';const offsets=[0]
     for(const [i,obj] of objects.entries()){offsets.push(pdf.length);pdf+=(i+1)+' 0 obj\n'+obj+'\nendobj\n'}
@@ -83,9 +87,15 @@ const pdfFixture=()=>{
 await test('PDF outline with missing and valid destinations',async()=>{
     const book=await makePDF(pdfFixture())
     try {
-        assert(book.toc.some(x=>x.href==='null'),'fixture lacks null outline')
+        assert(book.toc.length===5&&book.toc.slice(0,3).every(x=>x.href===null),'null, absent named and invalid page outline rows are non-actionable')
         assert((await book.splitTOCHref('null'))===null,'null destination not guarded')
         assert((await book.resolveHref('null'))===null,'null link not guarded')
+        assert((await book.resolveHref(JSON.stringify('NotPresent')))===null,'missing named destination not guarded')
+        assert((await book.splitTOCHref(JSON.stringify([{num:99,gen:0},{name:'Fit'}])))===null,'invalid page reference not guarded')
+        assert((await book.resolveHref(book.toc[3].href))?.index===0,'numeric destination did not resolve')
+        assert((await book.resolveHref(book.toc[4].href))?.index===0,'valid page reference did not resolve')
+        assert((await book.resolveHref(book.toc[0].subitems[0].href))?.index===0,'valid child of non-actionable parent retained')
+        assert((await book.resolveHref('not JSON'))===null,'malformed destination link did not fail closed')
         const view=document.body.appendChild(document.createElement('foliate-view'))
         await view.open(book);view.remove()
     } finally {book.destroy()}
