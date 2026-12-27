@@ -201,6 +201,14 @@ class ListIterator {
             return this.#f(this.#arr[newIndex])
         }
     }
+    peekNext() {
+        const newIndex = this.#index + 1
+        if (!this.#arr[newIndex]) {
+            const { done, value } = this.#iter.next()
+            if (!done) this.#arr.push(value)
+        }
+        return this.#arr[newIndex]
+    }
     next() {
         const newIndex = this.#index + 1
         if (this.#arr[newIndex]) {
@@ -240,10 +248,12 @@ export class TTS {
     #ranges
     #lastMark
     #currentBlock
+    #previewSSML
     #serializer = new XMLSerializer()
     constructor(doc, textWalker, highlight, granularity) {
         this.doc = doc
         this.highlight = highlight
+        this.#previewSSML = range => getFragmentWithMarks(range, textWalker, granularity).ssml
         this.#list = new ListIterator(getBlocks(doc), range => {
             const { entries, ssml } = getFragmentWithMarks(range, textWalker, granularity)
             this.#ranges = new Map(entries)
@@ -291,6 +301,11 @@ export class TTS {
         this.#lastMark = null
         if (paused && range) this.highlight(range.cloneRange())
         return this.#speak(doc)
+    }
+    peekNext() {
+        const range = this.#list.peekNext()
+        if (range && range.toString().length <= 32768)
+            return this.#speak(this.#previewSSML(range))
     }
     next(paused) {
         const [doc, range] = this.#list.next() ?? []
