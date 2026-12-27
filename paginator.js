@@ -192,7 +192,7 @@ const getDirection = doc => {
     const rtl = doc.body.dir === 'rtl'
         || direction === 'rtl'
         || doc.documentElement.dir === 'rtl'
-    return { vertical, rtl }
+    return { vertical, rtl, verticalRL: writingMode === 'vertical-rl' }
 }
 
 // The margins live in the host, outside the chapter's CSP. Never copy an
@@ -283,14 +283,14 @@ class View {
                 afterLoad?.(doc)
 
                 // The frame must participate in layout for computed styles.
-                const { vertical, rtl } = getDirection(doc)
+                const { vertical, rtl, verticalRL } = getDirection(doc)
                 const background = getBackgroundColor(doc)
 
                 this.#vertical = vertical
                 this.#rtl = rtl
 
                 this.#contentRange.selectNodeContents(doc.body)
-                const layout = beforeRender?.({ vertical, rtl, background })
+                const layout = beforeRender?.({ vertical, rtl, verticalRL, background })
                 this.#ready = true
                 this.render(layout)
                 this.#iframe.style.visibility = 'visible'
@@ -494,6 +494,7 @@ export class Paginator extends HTMLElement {
     #footer
     #view
     #vertical = false
+    #verticalRL = false
     #rtl = false
     #margin = 0
     #index = -1
@@ -747,8 +748,9 @@ export class Paginator extends HTMLElement {
         this.#container.append(this.#view.element)
         return this.#view
     }
-    #beforeRender({ vertical, rtl, background }) {
+    #beforeRender({ vertical, rtl, verticalRL, background }) {
         this.#vertical = vertical
+        this.#verticalRL = verticalRL
         this.#rtl = rtl
         this.#top.classList.toggle('vertical', vertical)
 
@@ -786,8 +788,7 @@ export class Paginator extends HTMLElement {
 
         const flow = this.getAttribute('flow')
         if (flow === 'scrolled') {
-            // FIXME: vertical-rl only, not -lr
-            this.setAttribute('dir', vertical ? 'rtl' : 'ltr')
+            this.setAttribute('dir', verticalRL ? 'rtl' : 'ltr')
             this.#top.style.padding = '0'
             const columnWidth = maxInlineSize
 
@@ -828,6 +829,7 @@ export class Paginator extends HTMLElement {
         if (!this.#view?.ready) return
         this.#view.render(this.#beforeRender({
             vertical: this.#vertical,
+            verticalRL: this.#verticalRL,
             rtl: this.#rtl,
         }))
         this.#scrollToAnchor(this.#anchor)
@@ -981,10 +983,12 @@ export class Paginator extends HTMLElement {
         if (this.scrolled) {
             const size = this.viewSize
             const margin = this.#margin
-            return this.#vertical
+            return this.#verticalRL
                 ? ({ left, right }) =>
                     ({ left: size - right - margin, right: size - left - margin })
-                : ({ top, bottom }) => ({ left: top + margin, right: bottom + margin })
+                : this.#vertical
+                    ? ({ left, right }) => ({ left: left + margin, right: right + margin })
+                    : ({ top, bottom }) => ({ left: top + margin, right: bottom + margin })
         }
         const pxSize = this.pages * this.size
         return this.#rtl
@@ -1005,13 +1009,12 @@ export class Paginator extends HTMLElement {
     async #scrollTo(offset, reason, smooth) {
         const element = this.#container
         const { scrollProp, size } = this
+        if (this.scrolled && this.#verticalRL) offset = -offset
         if (element[scrollProp] === offset) {
             this.#scrollBounds = [offset, this.atStart ? 0 : size, this.atEnd ? 0 : size]
             this.#afterScroll(reason)
             return
         }
-        // FIXME: vertical-rl only, not -lr
-        if (this.scrolled && this.#vertical) offset = -offset
         const duration = pageTurnAnimationDuration(this.getAttribute('animation-duration'))
         if (duration > 0 && (reason === 'snap' || smooth) && this.hasAttribute('animated')) {
             const generation = this.#navigationGeneration
