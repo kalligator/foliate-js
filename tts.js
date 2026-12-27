@@ -184,6 +184,16 @@ class ListIterator {
             return this.#f(this.#arr[newIndex])
         }
     }
+    last() {
+        while (true) {
+            const { done, value } = this.#iter.next()
+            if (done) break
+            this.#arr.push(value)
+        }
+        if (!this.#arr.length) return
+        this.#index = this.#arr.length - 1
+        return this.#f(this.#arr[this.#index])
+    }
     prev() {
         const newIndex = this.#index - 1
         if (this.#arr[newIndex]) {
@@ -269,22 +279,30 @@ export class TTS {
         if (!doc) return this.next()
         return this.#speak(doc, ssml => this.#getMarkElement(ssml, this.#lastMark))
     }
-    prev(paused) {
+    last() {
+        const [doc] = this.#list.last() ?? []
+        if (!doc) return
         this.#lastMark = null
+        return this.#speak(doc)
+    }
+    prev(paused) {
         const [doc, range] = this.#list.prev() ?? []
+        if (!doc) return
+        this.#lastMark = null
         if (paused && range) this.highlight(range.cloneRange())
         return this.#speak(doc)
     }
     next(paused) {
-        this.#lastMark = null
         const [doc, range] = this.#list.next() ?? []
+        if (!doc) return
+        this.#lastMark = null
         if (paused && range) this.highlight(range.cloneRange())
         return this.#speak(doc)
     }
     from(range) {
-        this.#lastMark = null
         const [doc] = this.#list.find(range_ =>
-            range.compareBoundaryPoints(Range.END_TO_START, range_) <= 0)
+            range.compareBoundaryPoints(Range.END_TO_START, range_) <= 0) ?? []
+        if (!doc) return
         let mark
         for (const [name, range_] of this.#ranges.entries())
             if (range.compareBoundaryPoints(Range.START_TO_START, range_) <= 0) {
