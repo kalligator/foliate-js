@@ -301,6 +301,14 @@ const getMetadata = opf => {
     }
     const belongsTo = Object.groupBy(properties['belongs-to-collection'] ?? [],
         x => prop(x, 'collection-type') === 'series' ? 'series' : 'collection')
+    // Prefer EPUB3 collections; use Calibre EPUB2 metadata only as a fallback.
+    const legacySeriesName = legacyMeta['calibre:series']?.trim()
+    const legacySeriesIndex = legacyMeta['calibre:series_index']?.trim()
+    const legacyPosition = legacySeriesIndex ? Number(legacySeriesIndex) : NaN
+    const legacySeries = legacySeriesName ? {
+        name: legacySeriesName,
+        position: Number.isFinite(legacyPosition) ? legacyPosition : undefined,
+    } : undefined
     const mainTitle = dc.title?.find(x => prop(x, 'title-type') === 'main') ?? dc.title?.[0]
     const metadata = {
         identifier: getIdentifier(opf),
@@ -319,11 +327,7 @@ const getMetadata = opf => {
         subject: dc.subject?.map(makeContributor),
         belongsTo: {
             collection: belongsTo.collection?.map(makeCollection),
-            series: belongsTo.series?.map(makeCollection)
-            ?? legacyMeta?.['calibre:series'] ? {
-                name: legacyMeta?.['calibre:series'],
-                position: parseFloat(legacyMeta?.['calibre:series_index']),
-            } : null,
+            series: belongsTo.series?.map(makeCollection) ?? legacySeries,
         },
         altIdentifier: dc.identifier?.map(makeAltIdentifier),
         source: dc.source?.map(makeAltIdentifier), // NOTE: not in webpub schema
