@@ -235,6 +235,7 @@ export class View extends HTMLElement {
     #searchDraw
     #searchDrawOptions
     #mediaOverlayGeneration = 0
+    #ttsInitGeneration = 0
     #cursorAutohider = new CursorAutohider(this, () =>
         this.hasAttribute('autohide-cursor'))
     isFixedLayout = false
@@ -328,6 +329,7 @@ export class View extends HTMLElement {
     }
     close() {
         ++this.#mediaOverlayGeneration
+        ++this.#ttsInitGeneration
         this.renderer?.destroy()
         this.renderer?.remove()
         this.#sectionProgress = null
@@ -634,24 +636,30 @@ export class View extends HTMLElement {
         return contents.find(x => x.index === (this.renderer.index ?? this.lastLocation
             ?.section?.current)) ?? contents[0]
     }
-    async initTTS(granularity = 'word', highlight) {
-        const contents = this.renderer.getContents()
+    async initTTS(granularity = 'word', highlight, range) {
+        const generation = ++this.#ttsInitGeneration
+        const renderer = this.renderer
+        const contents = renderer.getContents()
         const visiblePages = this.isFixedLayout ? contents.filter(({ doc }) => {
             const frame = doc?.defaultView?.frameElement
             return frame && frame.style.display !== 'none' && frame.parentElement?.style.display !== 'none'
         }) : contents
-        const visible = visiblePages.find(item => item.index === this.renderer.index) ?? visiblePages[0]
+        const rangeDoc = range?.startContainer?.ownerDocument
+        const selected = rangeDoc && visiblePages.find(item => item.doc === rangeDoc)
+        if (range && (!selected || range.endContainer?.ownerDocument !== rangeDoc)) return false
+        const visible = selected ?? visiblePages.find(item => item.index === this.renderer.index) ?? visiblePages[0]
         const doc = visible?.doc
-        if (!doc) { this.tts = null; return }
-        if (this.tts && this.tts.doc === doc) return
+        if (!doc) { this.tts = null; return false }
+        if (this.tts && this.tts.doc === doc) return true
         const { TTS } = await import('./tts.js')
+        if (generation !== this.#ttsInitGeneration || renderer !== this.renderer
+            || !renderer.getContents().some(item => item.doc === doc)) return false
         this.tts = new TTS(doc, textWalker, highlight || (range => {
-            // Not every renderer implements scrollToAnchor — in particular,
-            // the PDF renderer is fixed-layout and has no notion of an
-            // anchor to scroll to. Guard the call so that TTS still works
-            // on PDFs, just without sentence-highlight sync.
+            // Not every renderer implements scrollToAnchor; preserve the
+            // selected document even without fixed-layout scrolling.
             return this.renderer.scrollToAnchor?.(range, true)
         }), granularity)
+        return true
     }
     startMediaOverlay(href = null) {
         const generation = ++this.#mediaOverlayGeneration
