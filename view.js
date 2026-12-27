@@ -1,4 +1,4 @@
-import { TOCProgress, SectionProgress } from './progress.js'
+import { TOCProgress, SectionProgress, FixedLayoutProgress } from './progress.js'
 import { Overlayer } from './overlayer.js'
 import { textWalker } from './text-walker.js'
 
@@ -249,9 +249,14 @@ export class View extends HTMLElement {
         this.book = book
         this.language = languageInfo(book.metadata?.language)
 
+        this.isFixedLayout = book.rendition?.layout === 'pre-paginated'
+        if (this.isFixedLayout)
+            this.#sectionProgress = new FixedLayoutProgress(book.sections, 1500, 1600)
+        else if (book.splitTOCHref && book.getTOCFragment)
+            this.#sectionProgress = new SectionProgress(book.sections, 1500, 1600)
+
         if (book.splitTOCHref && book.getTOCFragment) {
             const ids = book.sections.map(s => s.id)
-            this.#sectionProgress = new SectionProgress(book.sections, 1500, 1600)
             const splitHref = book.splitTOCHref.bind(book)
             const getFragment = book.getTOCFragment.bind(book)
             this.#tocProgress = new TOCProgress()
@@ -262,7 +267,6 @@ export class View extends HTMLElement {
                 toc: book.pageList ?? [], ids, splitHref, getFragment })
         }
 
-        this.isFixedLayout = this.book.rendition?.layout === 'pre-paginated'
         if (this.isFixedLayout) {
             await import('./fixed-layout.js')
             this.renderer = document.createElement('foliate-fxl')
@@ -524,8 +528,8 @@ export class View extends HTMLElement {
             doc.defaultView.getSelection().removeAllRanges()
     }
     getSectionFractions() {
-        return (this.#sectionProgress?.sectionFractions ?? [])
-            .map(x => x + Number.EPSILON)
+        const fractions = this.#sectionProgress?.sectionFractions ?? []
+        return this.isFixedLayout ? fractions.slice() : fractions.map(x => x + Number.EPSILON)
     }
     getProgressOf(index, range) {
         const tocItem = this.#tocProgress?.getProgress(index, range)

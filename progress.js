@@ -111,3 +111,28 @@ export class SectionProgress {
         return [index, fractionInSection]
     }
 }
+
+// Fixed-layout navigation follows spine pages, not their compressed/file size.
+// The renderer includes non-linear spine items in its spread sequence.
+export class FixedLayoutProgress extends SectionProgress {
+    constructor(sections, sizePerLoc, sizePerTimeUnit) {
+        super(sections, sizePerLoc, sizePerTimeUnit)
+        this.sectionFractions = Array.from({ length: sections.length + 1 },
+            (_, i) => sections.length ? i / sections.length : 0)
+    }
+    getProgress(index, fractionInSection, pageFraction) {
+        const progress = super.getProgress(index, fractionInSection, pageFraction)
+        const total = this.sizes.length
+        return { ...progress,
+            fraction: total ? (index + 1) / total : 0,
+            location: { current: index, next: index + 1, total } }
+    }
+    getSection(fraction) {
+        const total = this.sizes.length
+        // A page reports its one-based ordinal divided by total pages, so
+        // moving the slider to that same fraction must return that page.
+        const index = Math.max(0, Math.min(total - 1,
+            Math.ceil(fraction * total - Number.EPSILON * total) - 1))
+        return [index, 0]
+    }
+}
