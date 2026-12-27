@@ -125,7 +125,12 @@ const renderPage = async (page, getImageBlob) => {
         canvas.height = viewport.height
         canvas.width = viewport.width
         const canvasContext = canvas.getContext('2d')
-        await page.render({ canvasContext, viewport }).promise
+        // A detached library-import WebView has no animation frames. PDF.js
+        // display rendering waits for rAF; static thumbnail rendering may
+        // instead use its non-rAF print intent while the document is hidden.
+        // Visible covers and actual reading pages keep display intent.
+        const intent = document.hidden ? 'print' : 'display'
+        await page.render({ canvasContext, viewport, intent }).promise
         return new Promise(resolve => canvas.toBlob(resolve))
     }
     const src = URL.createObjectURL(new Blob([pageHTML(viewport)], { type: 'text/html' }))
@@ -162,8 +167,10 @@ export const makePDF = async file => {
 
     const { metadata, info } = await pdf.getMetadata() ?? {}
     // TODO: for better results, parse `metadata.getRaw()`
+    const title = metadata?.get('dc:title') ?? info?.Title
+    const filenameTitle = file.name?.replace(/\.pdf$/i, '') || file.name
     book.metadata = {
-        title: metadata?.get('dc:title') ?? info?.Title,
+        title: typeof title === 'string' && !title.trim() ? filenameTitle : title || filenameTitle,
         author: metadata?.get('dc:creator') ?? info?.Author,
         contributor: metadata?.get('dc:contributor'),
         description: metadata?.get('dc:description') ?? info?.Subject,
