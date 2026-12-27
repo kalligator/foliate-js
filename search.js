@@ -11,10 +11,19 @@ const makeExcerpt = (strs, { startIndex, startOffset, endIndex, endOffset }) => 
         : start.slice(startOffset)
             + strs.slice(startIndex + 1, endIndex).join('')
             + end.slice(0, endOffset)
-    const trimmedStart = normalizeWhitespace(start.slice(0, startOffset)).trimStart()
-    const trimmedEnd = normalizeWhitespace(end.slice(endOffset)).trimEnd()
-    const ellipsisPre = trimmedStart.length < CONTEXT_LENGTH ? '' : '…'
-    const ellipsisPost = trimmedEnd.length < CONTEXT_LENGTH ? '' : '…'
+    // Context may span inline markup, including ruby base/annotation nodes.
+    // Collect only enough adjacent runs for the excerpt budget; do not join
+    // the whole chapter for each match or change the search/range itself.
+    let before = normalizeWhitespace(start.slice(0, startOffset))
+    for (let i = startIndex - 1; i >= 0 && before.trimStart().length <= CONTEXT_LENGTH; i--)
+        before = normalizeWhitespace(strs[i] + before)
+    let after = normalizeWhitespace(end.slice(endOffset))
+    for (let i = endIndex + 1; i < strs.length && after.trimEnd().length <= CONTEXT_LENGTH; i++)
+        after = normalizeWhitespace(after + strs[i])
+    const trimmedStart = before.trimStart()
+    const trimmedEnd = after.trimEnd()
+    const ellipsisPre = trimmedStart.length > CONTEXT_LENGTH ? '…' : ''
+    const ellipsisPost = trimmedEnd.length > CONTEXT_LENGTH ? '…' : ''
     const pre = `${ellipsisPre}${trimmedStart.slice(-CONTEXT_LENGTH)}`
     const post = `${trimmedEnd.slice(0, CONTEXT_LENGTH)}${ellipsisPost}`
     return { pre, match, post }
