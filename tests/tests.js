@@ -36,3 +36,5 @@ import "./noble-resource-url-tests.js"
 import "./noble-typographic-search-tests.js"
 
 import "./noble-book-endpoint-tests.js"
+
+import './noble-adaptive-column-tests.js'

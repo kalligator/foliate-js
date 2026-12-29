@@ -803,7 +803,12 @@ export class Paginator extends HTMLElement {
             return { flow, width, height, margin, gap, columnWidth }
         }
 
-        const divisor = Math.min(maxColumnCount, Math.ceil(size / maxInlineSize))
+        // The text column is the share of the spread minus its gap.
+        // Count only enough columns to keep that actual text width within
+        // the preferred maximum. Counting the complete spread first creates
+        // an extra narrow column even when fewer already fit.
+        const divisor = Math.max(1, Math.min(maxColumnCount,
+            Math.ceil(size / (maxInlineSize + gap))))
         const columnWidth = (size / divisor) - gap
         this.setAttribute('dir', rtl ? 'rtl' : 'ltr')
 
